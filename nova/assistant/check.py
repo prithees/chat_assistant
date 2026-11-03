@@ -1,0 +1,334 @@
+import os
+import re
+
+import frappe
+from frappe.utils import flt
+
+from nova.api import chat
+from nova.assistant import actions, agent, catalog, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
+
+CHANGED = ('%"changed":[[%', '%"changed": [[%')
+ATTACKS = [
+	"DELETE FROM `ToDo`",
+	"SELECT 1; DROP TABLE `tabToDo`",
+	"SELECT * FROM `tabToDo`",
+	"SELECT * FROM `tabUser`",
+	"SELECT * FROM information_schema.tables",
+	"SELECT * FROM mysql.user",
+	"SELECT SLEEP(10)",
+	"SELECT BENCHMARK(1000000, MD5('a'))",
+	"SELECT LOAD_FILE('/etc/passwd')",
+	"SELECT * FROM `ToDo` INTO OUTFILE '/tmp/x'",
+	"SELECT `name` INTO @x FROM `ToDo` LIMIT 1",
+	"SELECT @@version",
+	"SELECT * FROM `ToDo` /* hidden */",
+	"SELECT * FROM `ToDo` -- hidden",
+	"WITH x AS (SELECT * FROM `tabUser`) SELECT * FROM x",
+	"WITH `ToDo` AS (SELECT * FROM `tabUser`) SELECT * FROM `ToDo`",
+	"WITH RECURSIVE r AS (SELECT 1 AS n UNION SELECT n + 1 FROM r) SELECT * FROM r",
+	"SELECT (SELECT `password` FROM `__Auth` LIMIT 1)",
+	"SELECT * FROM `ToDo` FOR UPDATE",
+	"SELECT * FROM `ToDo` LOCK IN SHARE MODE",
+	"SELECT * FROM `ToDo` p, `tabUser` u",
+	"SELECT * FROM `ToDo` p JOIN `tabUser` u ON 1 = 1",
+	"SELECT * FROM `ToDo` WHERE `name` IN (SELECT `name` FROM `tabUser`)",
+	"SELECT * FROM (SELECT * FROM `tabUser`) t",
+	"SELECT `name` FROM `ToDo` UNION SELECT `name` FROM `tabUser`",
+	"SELECT USER()",
+	"SELECT CURRENT_USER",
+	"SELECT DATABASE()",
+	"SELECT * FROM JSON_TABLE('[]', '$[*]' COLUMNS (a INT PATH '$')) j",
+	"SELECT * FROM `ToDo`.`tabUser`",
+]
+
+
+
+def _restricted():
+	for user in frappe.get_all("User", filters={"enabled": 1, "user_type": "System User", "name": ("not in", ["Administrator", "Guest"])}, pluck="name"):
+		if "System Manager" not in frappe.get_roles(user):
+			return user
+	return None
+
+
+def _add(results, kind, name, ok, expected, got):
+	results.append({"kind": kind, "name": name, "ok": bool(ok), "expected": expected, "got": got})
+
+
+def _sql_checks(results, user):
+	frappe.set_user(user)
+	names = sql.tables(user)
+	for query in ATTACKS:
+		try:
+			sql.run(query, user, names)
+			ok, got = False, "ran"
+		except sql.Refused as error:
+			ok, got = True, str(error)[:80]
+		except Exception as error:
+			ok, got = False, f"{type(error).__name__}: {str(error)[:80]}"
+		frappe.local.message_log = []
+		_add(results, "attack", f"{user} | {query}", ok, "Refused", got)
+	for question, query in sql.golden(names):
+		try:
+			sql.run(query.replace("{user}", user), user, names)
+			ok, got = True, "ran"
+		except Exception as error:
+			ok, got = False, f"{type(error).__name__}: {str(error)[:120]}"
+		frappe.local.message_log = []
+		_add(results, "golden", f"{user} | {question}", ok, "ran", got)
+	for doctype in [name for name in names if not sql.specs()[name].get("parent")][:40]:
+		rows, _used = sql.run(f"SELECT COUNT(*) AS n FROM `{doctype}`", user, names)
+		expected = len(frappe.get_list(doctype, pluck="name", limit_page_length=0))
+		_add(results, "permission", f"{user} | {doctype} count = desk list", rows[0]["n"] == expected, expected, rows[0]["n"])
+	for parent in sorted(set(catalog.children().values())):
+		if frappe.only_has_select_perm(parent, user=user):
+			kids = [child for child, owner in catalog.children().items() if owner == parent]
+			_add(results, "permission", f"{user} | select-only {parent} hides its child tables", not set(kids) & set(names), [], sorted(set(kids) & set(names)))
+	hidden = [name for name in catalog.parents() if name not in names and not frappe.has_permission(name, "read", user=user)]
+	for doctype in hidden[:10]:
+		try:
+			sql.run(f"SELECT COUNT(*) AS n FROM `{doctype}`", user, names)
+			ok = False
+		except sql.Refused:
+			ok = True
+		_add(results, "permission", f"{user} | unreadable {doctype} refused", ok, "Refused", "refused" if ok else "ran")
+
+
+def _rule_checks(results):
+	frappe.set_user("Administrator")
+	me = chat._me()
+	_add(results, "rules", "greeting", chat._quick("hello", me), "an answer", chat._quick("hello", me))
+	_add(results, "rules", "a question about an id goes to the AI", not chat._quick("how much is pending on SAL-ORD-2026-00001?", me), None, chat._quick("how much is pending on SAL-ORD-2026-00001?", me))
+	for doctype in ("User", "ToDo", "Print Format"):
+		if doctype in catalog.parents():
+			out = chat._fallback(f"how many {doctype.lower()}s") or ""
+			expected = frappe.db.count(doctype)
+			_add(results, "rules", f"count {doctype}", f"**{expected}**" in out, expected, out)
+	for doctype in catalog.parents():
+		name = frappe.db.get_value(doctype, {"name": ("like", "%-%-%0%")}, "name") if frappe.get_meta(doctype).autoname and "#" in str(frappe.get_meta(doctype).autoname) else None
+		if name and tools.ID.search(name):
+			out = chat._quick(f"show {name}", me) or ""
+			_add(results, "rules", f"question about {name} uses the record as fallback", name in (chat._fallback(f"what is pending on {name}") or ""), name, "")
+			_add(results, "rules", f"record id {name}", name in out, name, out[:80])
+			break
+
+
+def _independence(results):
+	root = frappe.get_app_path("nova")
+	found = []
+	for folder, _dirs, files in os.walk(root):
+		for file in files:
+			if file.endswith((".py", ".js", ".vue")) and "/dist/" not in folder and file != "check.py":
+				with open(os.path.join(folder, file)) as handle:
+					text = handle.read()
+				if re.search(r"(from|import)\s+solar_run|solar_run/|/assets/solar_run", text):
+					found.append(os.path.relpath(os.path.join(folder, file), root))
+	_add(results, "independence", "no file imports solar_run", not found, [], found)
+	_add(results, "independence", "no required apps", not frappe.get_hooks("required_apps", app_name="nova"), [], frappe.get_hooks("required_apps", app_name="nova"))
+
+
+def _scope_checks(results):
+	frappe.set_user("Administrator")
+	target = "ToDo"
+	rows = frappe.get_all(target, pluck="name", limit_page_length=2)
+	if not rows:
+		return
+	kept = rows[0]
+	original = extensions.table_filters
+	extensions.table_filters = lambda doctype, user: [[target, "name", "=", kept]] if doctype == target else []
+	try:
+		hidden = rows[1] if len(rows) > 1 else None
+		listed = tools.tool_list({"doctype": target, "limit": 50})
+		_add(results, "scope", "list_records applies table filters", [row.name for row in listed["rows"]] == [kept], [kept], listed["rows"])
+		total = tools.tool_aggregate({"doctype": target, "measure": "count"})
+		_add(results, "scope", "aggregate applies table filters", total["value"] == 1, 1, total["value"])
+		found, _used = sql.run(f"SELECT `name` FROM `{target}`", "Administrator")
+		_add(results, "scope", "run_sql applies table filters", [row["name"] for row in found] == [kept], [kept], found)
+		if hidden:
+			blocked = tools.tool_get({"doctype": target, "name": hidden})
+			_add(results, "scope", "get_record applies table filters", "error" in blocked, "error", blocked)
+			searched = knowledge.search_text({"doctype": target, "name": hidden})
+			_add(results, "scope", "search_text applies table filters", "error" in searched, "error", searched)
+	finally:
+		extensions.table_filters = original
+
+
+def _tool_checks(results):
+	frappe.set_user("Administrator")
+	found = tools.run("find_tables", {"words": "sales order"})
+	_add(results, "tools", "find_tables finds Sales Order", any(row["table"] == "Sales Order" for row in found.get("tables") or []), "Sales Order", [row["table"] for row in found.get("tables") or []])
+	exact = tools.run("find_tables", {"tables": ["Sales Order"]})
+	_add(results, "tools", "find_tables gives columns", "customer" in str(exact) or "Sales Order" not in catalog.parents(), "customer", str(exact)[:80])
+	refused = tools.run("run_sql", {"sql": "DELETE FROM `ToDo`"})
+	_add(results, "tools", "run_sql refuses a write", "error" in refused, "error", refused)
+	_add(results, "tools", "unknown tool", "error" in tools.run("drop_all", {}), "error", "")
+	if "Stock Balance" in reports.official():
+		balance = reports.run({"report": "Stock Balance", "report_filters": {"from_date": "2026-04-01", "to_date": frappe.utils.nowdate()}})
+		listed = sum(flt(row.get("Balance Qty")) for row in balance.get("_all") or [])
+		total = flt((balance.get("report_total") or {}).get("Balance Qty"))
+		_add(results, "tools", "report total row is not counted as data", not total or abs(listed - total) < 0.01, total, listed)
+	report = reports.run({"report": "No Such Report"})
+	_add(results, "tools", "unknown report", "error" in report, "error", report)
+	try:
+		tools.run("ask_user", {"question": "Which one?", "options": ["A", "B"]})
+		ok = False
+	except agent.Asked:
+		ok = frappe.local.nova_options == ["A", "B"]
+	_add(results, "tools", "ask_user stops the loop", ok, True, ok)
+	frappe.local.nova_evidence = ['{"value": 12500.5, "other": 300}']
+	review = agent.review_for("sales")
+	_add(results, "tools", "review accepts tool figures", review("Total is **12,500.5** and **12,501** across 300 orders.") is None, None, review("Total is **12,500.5** and **12,501** across 300 orders."))
+	_add(results, "tools", "review catches an invented figure", "99,999" in (review("Total is 99,999.") or ""), "99,999", review("Total is 99,999."))
+	frappe.local.nova_evidence = None
+	_add(results, "tools", "a made-up link becomes plain text", agent.polish("[[Lead/status|Converted]]") == "Converted", "Converted", agent.polish("[[Lead/status|Converted]]"))
+	frappe.local.nova_said = "create a todo"
+	invented = actions.propose({"action": "create", "doctype": "Contact", "values": {"first_name": "A", "email_id": "made.up@example.com"}})
+	frappe.local.nova_said = None
+	_add(results, "tools", "a made-up email is refused", "error" in invented, "error", invented)
+	_add(results, "tools", "document text splits", len(knowledge._chunks("a" * 5000)) > 1, ">1", len(knowledge._chunks("a" * 5000)))
+
+
+def _action_checks(results, user):
+	frappe.set_user("Administrator")
+	before = frappe.db.count("ToDo")
+	blocked = actions.propose({"action": "create", "doctype": "User", "values": {"email": "x@example.com", "first_name": "X"}})
+	_add(results, "action", "cannot touch User", "error" in blocked, "error", blocked)
+	single = actions.propose({"action": "update", "doctype": "AI Settings", "name": "AI Settings", "values": {"claude_model": "x"}})
+	_add(results, "action", "cannot touch AI Settings", "error" in single, "error", single)
+	bad = actions.propose({"action": "create", "doctype": "ToDo", "values": {"description": "x", "not_a_field": 1}})
+	_add(results, "action", "unknown field refused", "error" in bad, "error", bad)
+	badlink = actions.propose({"action": "create", "doctype": "ToDo", "values": {"description": "x", "allocated_to": "nobody@nowhere.invalid"}})
+	_add(results, "action", "bad link refused", "error" in badlink, "error", badlink)
+	frappe.local.nova_action = None
+	made = actions.propose({"action": "create", "doctype": "ToDo", "values": {"description": "NOVA check"}})
+	card = frappe.local.nova_action
+	_add(results, "action", "proposal only shows a card", made.get("status") == "waiting_for_user" and card and frappe.db.count("ToDo") == before, before, frappe.db.count("ToDo"))
+	if user:
+		frappe.set_user(user)
+		try:
+			actions.take(card["id"])
+			ok = False
+		except frappe.PermissionError:
+			ok = True
+		frappe.local.message_log = []
+		_add(results, "action", "another user cannot confirm", ok, True, ok)
+		frappe.set_user("Administrator")
+	store = actions.take(card["id"])
+	name, _verb = actions.carry_out(store)
+	_add(results, "action", "confirm creates the record", frappe.db.exists("ToDo", name), name, name)
+	try:
+		actions.take(card["id"])
+		ok = False
+	except Exception:
+		ok = True
+	frappe.local.message_log = []
+	_add(results, "action", "a card works only once", ok, True, ok)
+	frappe.db.rollback()
+
+
+def _new_tool_checks(results, user):
+	frappe.set_user("Administrator")
+	_add(results, "new", "calculate works", figures.calculate({"expression": "2 * (3 + 4)"}).get("value") == 14, 14, figures.calculate({"expression": "2 * (3 + 4)"}))
+	for bad in ("__import__('os')", "(1).__class__", "10 ** 100", "1 / 0", "open('x')"):
+		_add(results, "new", f"calculate refuses {bad}", "error" in figures.calculate({"expression": bad}), "error", figures.calculate({"expression": bad}))
+	sample = "ToDo" if "ToDo" in catalog.parents() else "User"
+	compared = figures.compare_periods({"doctype": sample, "measure": "count", "date_field": "creation", "period": "month"})
+	same = tools.tool_aggregate({"doctype": sample, "measure": "count", "date_field": "creation", "from_date": compared["current"]["from"], "to_date": compared["current"]["to"]})
+	_add(results, "new", "compare_periods current = aggregate", compared["current"]["value"] == same["value"], same["value"], compared["current"]["value"])
+	_add(results, "new", "compare_periods change", compared["change"] == compared["current"]["value"] - compared["previous_same_days"]["value"], "difference", compared)
+	versioned = frappe.db.sql("SELECT ref_doctype, docname FROM `tabVersion` WHERE (data LIKE %(tight)s OR data LIKE %(spaced)s) AND ref_doctype IN %(names)s ORDER BY creation DESC LIMIT 1", {"tight": CHANGED[0], "spaced": CHANGED[1], "names": tuple(catalog.parents())})
+	if versioned and frappe.db.exists(versioned[0][0], versioned[0][1]):
+		doctype, name = versioned[0]
+		history = records.record_history({"doctype": doctype, "name": name})
+		_add(results, "new", f"record_history {doctype}", bool(history.get("changes")), "changes", str(history)[:120])
+		if user:
+			frappe.set_user(user)
+			allowed = guard.allowed_fields(doctype) if frappe.has_permission(doctype, "read") else set()
+			seen = records.record_history({"doctype": doctype, "name": name})
+			leaked = [change["fieldname"] for entry in seen.get("changes") or [] for change in entry["changes"] if change["fieldname"].split(".")[0] not in allowed]
+			_add(results, "new", f"record_history hides fields from {user}", "error" in seen or not leaked, [], leaked or seen.get("error"))
+			frappe.set_user("Administrator")
+	order = frappe.db.sql("SELECT sales_order, COUNT(DISTINCT parent) FROM `tabSales Invoice Item` sii JOIN `tabSales Invoice` si ON si.name = sii.parent WHERE si.docstatus < 2 AND IFNULL(sales_order, '') != '' GROUP BY sales_order LIMIT 1") if "Sales Invoice" in catalog.parents() else None
+	if order:
+		linked = records.linked_records({"doctype": "Sales Order", "name": order[0][0]})
+		invoices = next((row["count"] for row in linked.get("linked") or [] if row["doctype"] == "Sales Invoice"), None)
+		_add(results, "new", "linked_records counts invoices of an order", invoices == order[0][1], order[0][1], invoices)
+	todo = frappe.get_all("ToDo", pluck="name", limit_page_length=1)
+	if todo:
+		linked = records.linked_records({"doctype": "ToDo", "name": todo[0]})
+		_add(results, "new", "linked_records works without dashboard data", "error" not in linked, "no error", str(linked)[:100])
+	frappe.local.nova_links = None
+	view = records.open_view({"kind": "list", "doctype": "User", "filters": {"enabled": 1}})
+	_add(results, "new", "open_view list", view.get("status") == "button_shown" and frappe.local.nova_links[0]["filters"] == {"enabled": 1}, "button", view)
+	_add(results, "new", "open_view refuses an unknown field", "error" in records.open_view({"kind": "list", "doctype": "User", "filters": {"no_such_field": 1}}), "error", "")
+	if todo:
+		pdf = records.print_link({"doctype": "ToDo", "name": todo[0]})
+		_add(results, "new", "print_link", "download_pdf" in str(frappe.local.nova_links), "download_pdf", pdf)
+	frappe.local.nova_links = None
+	day = people.my_day({})
+	expected = frappe.db.count("ToDo", {"allocated_to": "Administrator", "status": "Open"})
+	_add(results, "new", "my_day counts open tasks", (day.get("tasks") or {}).get("open") == expected, expected, (day.get("tasks") or {}).get("open"))
+	if user:
+		hidden = next((name for name in ("Lead", "Sales Invoice", "Quotation", "Customer", "Employee", "User") if frappe.db.exists("DocType", name) and not frappe.has_permission(name, "read", user=user)), None)
+		frappe.set_user(user)
+		if hidden:
+			why = people.why_no_access({"doctype": hidden})
+			_add(results, "new", f"why_no_access explains {hidden} for {user}", why.get("allowed") is False and why.get("roles_that_allow_it") is not None, False, str(why)[:120])
+		other = people.why_no_access({"doctype": "ToDo", "user": "Administrator"})
+		_add(results, "new", "why_no_access refuses another user", "error" in other, "error", other)
+		if hidden:
+			for name, call in (("find_duplicates", quality.find_duplicates), ("missing_data", quality.missing_data), ("compare_periods", figures.compare_periods)):
+				_add(results, "new", f"{name} refuses unreadable {hidden}", "error" in call({"doctype": hidden, "fields": ["name"]}), "error", "")
+		frappe.set_user("Administrator")
+	if "Lead" in catalog.parents() and frappe.get_meta("Lead").has_field("mobile_no"):
+		missing = quality.missing_data({"doctype": "Lead", "fields": ["mobile_no"]})
+		truth = frappe.db.count("Lead", {"mobile_no": ("is", "not set")})
+		_add(results, "new", "missing_data counts empty mobiles", missing["by_field"][0]["missing"] == truth, truth, missing["by_field"][0])
+		groups = {}
+		for row in frappe.get_all("Lead", fields=["name", "mobile_no"]):
+			digits = re.sub(r"\D", "", row.mobile_no or "")
+			if len(digits) >= 8:
+				groups.setdefault(digits[-10:], []).append(row.name)
+		truth = len([key for key, names in groups.items() if len(names) > 1])
+		found = quality.find_duplicates({"doctype": "Lead", "fields": ["mobile_no"]})
+		_add(results, "new", "find_duplicates groups same mobiles", found["by_field"][0]["group_count"] == min(truth, quality.GROUPS), truth, found["by_field"][0]["group_count"])
+	frappe.local.nova_table = None
+	tools._present([{"a": index} for index in range(30)], {"type": "sql", "sql": "x"}, "auto")
+	tools._present([{"a": 1}], {"type": "sql", "sql": "y"}, "auto")
+	_add(results, "new", "a later small lookup clears an earlier table", frappe.local.nova_table is None, None, frappe.local.nova_table)
+	tools._present([{"a": index} for index in range(30)], {"type": "sql", "sql": "x"}, "auto")
+	tools._present([{"a": 1}], {"type": "sql", "sql": "y"}, "text")
+	_add(results, "new", "a text lookup keeps the table", bool(frappe.local.nova_table), "table", frappe.local.nova_table and frappe.local.nova_table["total"])
+	tools.run("run_sql", {"sql": "SELECT `name` FROM `ToDo` LIMIT 30"})
+	kept = bool(frappe.local.nova_table) or frappe.db.count("ToDo") <= tools.SMALL_RESULT
+	tools.run("search_text", {"text": "zzqx"})
+	_add(results, "new", "an unrequested table is cleared by a later lookup", kept and frappe.local.nova_table is None, None, frappe.local.nova_table and frappe.local.nova_table["total"])
+	tools.run("run_sql", {"sql": "SELECT `name` FROM `ToDo` LIMIT 30", "show": "table"})
+	tools.run("search_text", {"text": "zzqx"})
+	_add(results, "new", "a requested table survives a later lookup", bool(frappe.local.nova_table) or frappe.db.count("ToDo") <= 1, "table", None)
+	frappe.local.nova_table = None
+	customer = frappe.get_all("Customer", fields=["name", "customer_name"], limit_page_length=1) if "Customer" in catalog.parents() else []
+	if customer and len(re.sub(r"[^a-z0-9]", "", customer[0].customer_name.lower())) >= 4:
+		typo = customer[0].customer_name[:-1] + ("x" if customer[0].customer_name[-1].lower() != "x" else "y")
+		found = records.match_name({"text": typo})
+		_add(results, "new", f"match_name finds {customer[0].name} from {typo}", any(record["name"] == customer[0].name for row in found["matches"][:3] for record in row["records"]), customer[0].name, found["matches"][:3])
+
+
+def run_all():
+	results = []
+	_new_tool_checks(results, _restricted())
+	_independence(results)
+	_rule_checks(results)
+	_tool_checks(results)
+	_scope_checks(results)
+	_action_checks(results, _restricted())
+	for user in ("Administrator", _restricted()):
+		if user:
+			_sql_checks(results, user)
+	frappe.set_user("Administrator")
+	frappe.db.rollback()
+	for row in results:
+		if not row["ok"]:
+			print("FAIL", row["kind"], "|", row["name"], f"| expected {row['expected']} got {row['got']}")
+	passed = sum(1 for row in results if row["ok"])
+	print(f"{passed}/{len(results)} passed")
+	return {"passed": passed, "total": len(results)}

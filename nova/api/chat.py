@@ -1,0 +1,269 @@
+import csv
+import io
+import re
+import time
+
+import frappe
+from frappe import _
+from frappe.utils import flt, get_fullname, now_datetime
+
+from nova.assistant import actions, agent, extensions, guard, provider, reports, sql, tools
+
+STARTERS = ["What is assigned to me?", "How many users are enabled?", "Reports per module", "Orders this month"]
+GREETING = re.compile(r"^\s*(hi|hii+|hello|hey|good (morning|afternoon|evening)|vanakkam|namaste)\b[\s!.]*$", re.I)
+THANKS = re.compile(r"^\s*(thanks|thank you|thx|ok|okay|great|cool|super)\b[\s!.]*$", re.I)
+WHO = re.compile(r"\b(who|what) are you\b|\byour name\b", re.I)
+JOB = "nova:job:"
+JOB_LIFE = 900
+EXPORT_LIMIT = 5000
+CSV_RISK = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _company():
+	return frappe.db.get_default("company") or frappe.db.get_single_value("System Settings", "app_name") or frappe.local.site
+
+
+def _me():
+	user = frappe.session.user
+	employee = None
+	if frappe.db.table_exists("Employee") and frappe.get_meta("Employee").get_field("user_id"):
+		employee = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")
+	return {"user": user, "full_name": get_fullname(user), "employee": employee, "company": _company(), "admin": "System Manager" in frappe.get_roles(user)}
+
+
+def _help():
+	lines = [_("I am NOVA. I answer from the live data you are allowed to see. Ask me things like:")]
+	lines += [f"- {_(text)}" for text in STARTERS]
+	lines.append("- " + _("Any record id, for example SAL-ORD-2026-00001"))
+	lines.append("- " + _("Why sales changed this month, or how a process works"))
+	lines.append("- " + _("Create a lead, or add a comment to a record"))
+	return "\n".join(lines)
+
+
+def _has(low):
+	return lambda *words: any(re.search(rf"\b{re.escape(word)}\b", low) for word in words)
+
+
+def _quick(text, me):
+	if GREETING.match(text):
+		return _("Hi {0}! What would you like to know?").format((me["full_name"] or "").split(" ")[0]).replace("Hi !", "Hi!")
+	if THANKS.match(text):
+		return _("Happy to help.")
+	if WHO.search(text):
+		return _help()
+	return extensions.rules(text, me) or tools.instant(text)
+
+
+def _fallback(text):
+	return tools.fallback(text, _has(text.lower()))
+
+
+def _context(value):
+	if isinstance(value, str):
+		try:
+			value = frappe.parse_json(value) if value.strip() else None
+		except Exception:
+			return None
+	if not isinstance(value, (list, tuple)) or len(value) < 2:
+		return None
+	route = [str(part)[:140] for part in value[:3]]
+	kind = route[0].lower()
+	try:
+		if kind == "form" and len(route) == 3 and frappe.db.exists("DocType", route[1]) and frappe.db.exists(route[1], route[2]) and frappe.has_permission(route[1], "read", doc=route[2]):
+			return {"doctype": route[1], "name": route[2]}
+		if kind == "list" and frappe.db.exists("DocType", route[1]) and frappe.has_permission(route[1], "read"):
+			return {"doctype": route[1]}
+		if kind == "query-report" and frappe.db.exists("Report", route[1]):
+			return {"report": route[1]}
+	except Exception:
+		frappe.local.message_log = []
+	return None
+
+
+def _cost(usage):
+	if not usage:
+		return 0
+	current = provider.settings()
+	return round((usage["input"] * flt(current.get("assistant_input_price")) + usage["output"] * flt(current.get("assistant_output_price"))) / 1_000_000, 6)
+
+
+def _reply(text, answer, source, started, outcome="answered"):
+	log = None
+	usage = getattr(frappe.local, "nova_usage", None) or {}
+	queries = getattr(frappe.local, "nova_queries", None) or []
+	query = getattr(frappe.local, "nova_result_query", None)
+	table = getattr(frappe.local, "nova_table", None)
+	action = getattr(frappe.local, "nova_action", None)
+	used = getattr(frappe.local, "nova_tools", None) or []
+	if source == "ai" and queries:
+		source = "sql"
+	try:
+		doc = frappe.get_doc({"doctype": "AI Question", "asked_on": now_datetime(), "user": frappe.session.user, "question": text, "answer": answer[:5000],
+			"source": {"ai": "AI", "sql": "SQL"}.get(source, "Rules"), "model": (usage.get("model") or "")[:140],
+			"tools": ", ".join(used)[:500], "sql": "\n\n".join(queries) or None, "row_count": table["total"] if table else None, "result_query": frappe.as_json(query, indent=None) if query else None,
+			"duration_ms": int((time.time() - started) * 1000), "outcome": outcome,
+			"tokens_in": usage.get("input") or 0, "tokens_out": usage.get("output") or 0, "cost": _cost(usage)})
+		doc.insert(ignore_permissions=True)
+		log = doc.name
+	except Exception:
+		frappe.log_error(title="NOVA log", message=frappe.get_traceback())
+	agent.remember()
+	if action and log:
+		frappe.cache.set_value("nova:action_log:" + action["id"], log, expires_in_sec=actions.LIFE)
+	return {"answer": answer, "suggest": getattr(frappe.local, "nova_options", None) or (STARTERS if not used else []), "source": source, "log": log, "status": outcome, "table": table, "action": action, "links": getattr(frappe.local, "nova_links", None),
+		"asked": bool(getattr(frappe.local, "nova_options", None) is not None)}
+
+
+def _reset():
+	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text"):
+		setattr(frappe.local, name, None)
+
+
+def _think(text, rows, me, context, started):
+	if provider.key() and provider.down():
+		quick = _fallback(text)
+		busy = _("The AI is busy right now. Try again in a minute.")
+		return _reply(text, quick + "\n\n" + busy if quick else busy, "rules", started, "answered" if quick else "failed")
+	if provider.key():
+		try:
+			answer = agent.answer(text, rows, me, context)
+			if answer:
+				return _reply(text, answer, "ai", started)
+		except agent.Asked as asked:
+			return _reply(text, str(asked), "ai", started)
+		except guard.DeadlineExceeded:
+			frappe.local.message_log = []
+		except Exception as error:
+			frappe.local.message_log = []
+			provider.unavailable(error)
+			frappe.log_error(title="NOVA", message=frappe.get_traceback())
+		quick = _fallback(text)
+		if quick:
+			return _reply(text, quick + "\n\n" + _("Quick answer: the AI could not answer this right now."), "rules", started)
+		return _reply(text, _("The AI could not answer this right now. Try again in a minute.") + "\n\n" + _help(), "rules", started, "failed")
+	quick = _fallback(text)
+	if quick:
+		return _reply(text, quick, "rules", started)
+	answer = _("I did not get that.") + "\n" + _help()
+	if me["admin"]:
+		answer += "\n" + _("For free-form questions, add an API key in AI Settings.")
+	return _reply(text, answer, "rules", started, "failed")
+
+
+def _worker_free():
+	try:
+		from frappe.utils.background_jobs import get_workers
+		return any(worker.get_state() == "idle" and any(queue.endswith(":short") for queue in worker.queue_names()) for worker in get_workers())
+	except Exception:
+		return False
+
+
+@frappe.whitelist(methods=["POST"])
+def ask(text=None, history=None, context=None):
+	guard.start()
+	text = guard.text(text, _("Your question"), guard.MAX_TEXT, required=True)
+	rows = guard.history(history)
+	place = _context(context)
+	me = _me()
+	_reset()
+	started = time.time()
+	quick = _quick(text, me)
+	if quick:
+		return _reply(text, quick, "rules", started)
+	if provider.key() and _worker_free():
+		ticket = frappe.generate_hash(length=16)
+		frappe.cache.set_value(JOB + ticket, {"user": frappe.session.user, "done": False}, expires_in_sec=JOB_LIFE)
+		frappe.enqueue("nova.api.chat.run_job", queue="short", timeout=240, ticket=ticket, text=text, rows=rows, place=place)
+		return {"queued": True, "ticket": ticket}
+	return _think(text, rows, me, place, started)
+
+
+def run_job(ticket, text, rows, place):
+	guard.start(guard.JOB_DEADLINE)
+	_reset()
+	frappe.local.nova_ticket = ticket
+	started = time.time()
+	try:
+		reply = _think(text, rows, _me(), place, started)
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="NOVA job", message=frappe.get_traceback())
+		reply = {"answer": _("Sorry, I could not answer that just now. Please try again."), "suggest": [], "status": "failed"}
+	frappe.cache.set_value(JOB + ticket, {"user": frappe.session.user, "done": True, "reply": reply}, expires_in_sec=JOB_LIFE)
+
+
+@frappe.whitelist()
+def result(ticket):
+	ticket = guard.text(ticket, _("Answer"), 40, required=True)
+	job = frappe.cache.get_value(JOB + ticket)
+	if not job:
+		return {"done": True, "lost": True}
+	if job["user"] != frappe.session.user:
+		frappe.throw(_("This answer belongs to another user."), frappe.PermissionError)
+	if not job["done"]:
+		return {"done": False, "step": frappe.cache.get_value("nova:step:" + ticket)}
+	return {"done": True, "reply": job["reply"]}
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm(ticket):
+	store = actions.take(guard.text(ticket, _("Request"), 40, required=True))
+	name, verb = actions.carry_out(store)
+	log = frappe.cache.get_value("nova:action_log:" + store["id"])
+	if log:
+		frappe.db.set_value("AI Question", log, "action", f"{verb} {store['doctype']} {name}"[:140], update_modified=False)
+	return {"answer": f"{_(verb)} [[{store['doctype']}/{name}|{name}]]."}
+
+
+@frappe.whitelist(methods=["POST"])
+def decline(ticket):
+	actions.take(guard.text(ticket, _("Request"), 40, required=True))
+	return {"answer": _("Okay, nothing was changed.")}
+
+
+def _csv_cell(value):
+	value = "" if value is None else value
+	if isinstance(value, str) and value.startswith(CSV_RISK):
+		return "'" + value
+	return value
+
+
+@frappe.whitelist()
+def export(log):
+	log = guard.text(log, _("Answer"), 40, required=True)
+	row = frappe.db.get_value("AI Question", log, ["user", "result_query"], as_dict=True)
+	if not row or row.user != frappe.session.user or not row.result_query:
+		frappe.throw(_("You can only download your own answers."), frappe.PermissionError)
+	query = frappe.parse_json(row.result_query)
+	if query.get("type") == "report":
+		rows = reports.table(query["report"], query.get("filters") or {})[0][:EXPORT_LIMIT]
+	else:
+		rows = sql.run(query["sql"], frappe.session.user, limit=EXPORT_LIMIT)[0]
+	buffer = io.StringIO()
+	writer = csv.writer(buffer)
+	columns = list(rows[0].keys()) if rows else []
+	writer.writerow(columns)
+	for item in rows:
+		writer.writerow([_csv_cell(item.get(column)) for column in columns])
+	frappe.response["type"] = "download"
+	frappe.response["filename"] = f"nova-{log}.csv"
+	frappe.response["filecontent"] = buffer.getvalue().encode("utf-8-sig")
+
+
+@frappe.whitelist(methods=["POST"])
+def rate(name, rating):
+	name = guard.text(name, _("Answer"), 40, required=True)
+	if rating not in ("Up", "Down", ""):
+		frappe.throw(_("Rating must be Up or Down."))
+	row = frappe.db.get_value("AI Question", name, ["user"], as_dict=True)
+	if not row or row.user != frappe.session.user:
+		frappe.throw(_("You can only rate your own questions."), frappe.PermissionError)
+	frappe.db.set_value("AI Question", name, "rating", rating, update_modified=False)
+	return {"rating": rating}
+
+
+@frappe.whitelist()
+def starters():
+	hidden = [line.strip() for line in str(provider.settings().get("hidden_routes") or "").splitlines() if line.strip()]
+	return {"suggest": STARTERS, "smart": bool(provider.key()), "log": bool(frappe.has_permission("AI Question", "read")), "hidden": hidden}

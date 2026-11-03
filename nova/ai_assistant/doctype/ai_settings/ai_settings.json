@@ -1,0 +1,110 @@
+{
+ "actions": [],
+ "creation": "2026-10-28 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "assistant_section",
+  "assistant_provider",
+  "assistant_base_url",
+  "claude_api_key",
+  "column_break_assistant",
+  "claude_model",
+  "assistant_cost_section",
+  "assistant_input_price",
+  "column_break_assistant_cost",
+  "assistant_output_price",
+  "dock_section",
+  "hidden_routes"
+ ],
+ "fields": [
+  {
+   "fieldname": "assistant_section",
+   "fieldtype": "Section Break",
+   "label": "Provider"
+  },
+  {
+   "default": "Anthropic",
+   "fieldname": "assistant_provider",
+   "fieldtype": "Select",
+   "label": "Provider",
+   "options": "Anthropic\nOpenAI compatible"
+  },
+  {
+   "depends_on": "eval:doc.assistant_provider=='OpenAI compatible'",
+   "fieldname": "assistant_base_url",
+   "fieldtype": "Data",
+   "label": "API Base"
+  },
+  {
+   "fieldname": "claude_api_key",
+   "fieldtype": "Password",
+   "label": "API Key",
+   "length": 400
+  },
+  {
+   "fieldname": "column_break_assistant",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "claude-sonnet-5-5",
+   "depends_on": "claude_api_key",
+   "fieldname": "claude_model",
+   "fieldtype": "Data",
+   "label": "Model"
+  },
+  {
+   "fieldname": "assistant_cost_section",
+   "fieldtype": "Section Break",
+   "label": "Cost"
+  },
+  {
+   "fieldname": "assistant_input_price",
+   "fieldtype": "Float",
+   "label": "Input Price / 1M Tokens",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_assistant_cost",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assistant_output_price",
+   "fieldtype": "Float",
+   "label": "Output Price / 1M Tokens",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "dock_section",
+   "fieldtype": "Section Break",
+   "label": "Chat Button"
+  },
+  {
+   "fieldname": "hidden_routes",
+   "fieldtype": "Small Text",
+   "label": "Hide On Pages"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-10-28 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,63 @@
+# NOVA
+
+A chat assistant for Frappe / ERPNext sites. It answers from the site's own data: every doctype that holds records, every field the user may read, with the user's permissions applied. It needs no other custom app.
+
+## Setup
+
+1. `bench get-app` / copy this folder into `apps/`, then `bench --site <site> install-app nova`.
+2. Open **AI Settings**: pick the provider (Anthropic, or any OpenAI compatible API such as Gemini), the API base, key and model (a comma list tries the next model when one is busy).
+3. Optional: **Hide On Pages** lists desk routes (one per line) where the chat button stays hidden.
+
+Every question is logged in **AI Question** (System Manager).
+
+## How it answers
+
+An AI agent picks from these tools and can use several for one question. Every tool runs with the asking user's permissions.
+
+- `find_tables`: finds the tables and reports that hold something.
+- `run_sql`: one read-only query, checked and limited to what the user can see.
+- `run_report`: runs a report of the site.
+- `get_record`, `list_records`, `aggregate`: read records and add up figures.
+- `search_text`: comments, emails, long notes and file names; inside attached files when a record is named.
+- `search_docs`: the company's own documents, kept in **AI Document**. Attach a file (PDF with real text, Word, Excel, text) or paste the text. Everyone can read them by default; change that in Role Permission Manager.
+- `ask_user`: asks a clarifying question.
+- `propose_action`: shows a confirm card to create or update a record or add a comment. Nothing is saved until the user confirms. Submit, cancel and delete are not possible.
+- `calculate`, `compare_periods`: every worked-out figure and period comparison is computed by the server, not the AI.
+- `record_history`, `linked_records`: who changed what on a record, and what was made from it.
+- `my_day`: the user's tasks, events, reminders, notifications and approvals.
+- `why_no_access`: why a user cannot see or do something. Only System Managers can ask about other users.
+- `find_duplicates`, `missing_data`: repeated names, phones or emails, and empty fields.
+- `match_name`: near spellings when a name matches nothing.
+- `open_view`, `print_link`: buttons that open a list, record, new form or report, or download a PDF. A question that starts with "open" opens it straight away.
+
+## Answer tests
+
+`bench --site <site> execute nova.assistant.evals.run` asks real questions through the AI and compares the figures with the database. It uses AI credits. Apps can add questions through a `nova_evals` hook returning `[{"question": ..., "expect": [numbers]}]` or `"words": [regex]`.
+
+Long questions run as a background job when a worker is free, otherwise inside the request with a 55 second limit. Anything the agent reads and every question goes to the AI provider set in AI Settings.
+
+## Using it on another project
+
+Needs Frappe 15 or 16 on MariaDB, with the AI API key in AI Settings and `bench worker` running. ERPNext is optional. It reads each site's own doctypes, fields, reports and permissions, so nothing has to be set per project. `bench migrate` creates the doctypes and `bench build --app nova` builds the dock.
+
+Add `nova_notes` and `nova_examples` when a project's doctype names do not explain what they hold, and add the project's SOPs as AI Document records.
+
+## Teaching NOVA about your app
+
+Any app on the bench can add knowledge through its own `hooks.py`:
+
+```python
+nova_notes = ["A booking is a `Site Survey`; its surveyors are rows of `Site Survey Assignee`."]
+nova_examples = ["my_app.nova.examples"]
+nova_rules = ["my_app.nova.quick_answer"]
+nova_table_filters = {"Project": ["my_app.nova.project_filters"]}
+```
+
+- `nova_notes`: plain sentences, or a dotted path to a function returning text, added to the query rules.
+- `nova_examples`: functions returning `[(question, sql), ...]` used as worked examples.
+- `nova_rules`: functions `(text, me) -> str | None`, answered before the AI is asked.
+- `nova_table_filters`: per doctype, functions `(user) -> [filters]` that narrow what that user can see on top of normal permissions, in every tool except `run_report`, which follows the report's own rules.
+
+## Checks
+
+`bench --site <site> execute nova.assistant.check.run_all`
