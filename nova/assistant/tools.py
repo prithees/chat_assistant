@@ -366,7 +366,8 @@ RUN = {"find_tables": tool_find, "run_sql": tool_sql, "run_report": tool_report,
 
 
 def schema(name):
-	return next((tool["input_schema"] for tool in TOOLS if tool["name"] == name), None)
+	from nova.assistant import custom
+	return next((tool["input_schema"] for tool in TOOLS if tool["name"] == name), None) or (custom.schema(name) if name not in RUN else None)
 
 
 def _fit(result):
@@ -378,8 +379,8 @@ def _fit(result):
 
 def _step(name):
 	ticket = getattr(frappe.local, "nova_ticket", None)
-	if ticket and name in STEPS:
-		frappe.cache.set_value("nova:step:" + ticket, _(STEPS[name]), expires_in_sec=600)
+	if ticket:
+		frappe.cache.set_value("nova:step:" + ticket, _(STEPS.get(name) or "Running {0}").replace("{0}", name.replace("_", " ")), expires_in_sec=600)
 
 
 def run(name, args):
@@ -395,7 +396,11 @@ def run(name, args):
 			return {"error": _("Missing: {0}.").format(", ".join(missing))}
 		guard.check_time()
 		before = getattr(frappe.local, "nova_table", None)
-		result = _fit(RUN[name](args))
+		if name in RUN:
+			result = _fit(RUN[name](args))
+		else:
+			from nova.assistant import custom
+			result = _fit(custom.run(name, args))
 		after = getattr(frappe.local, "nova_table", None)
 		if after is before and after and after.get("auto") and name not in KEEPS_TABLE and args.get("show") != "text":
 			frappe.local.nova_table = None

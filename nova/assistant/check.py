@@ -6,7 +6,7 @@ import frappe.utils
 from frappe.utils import flt
 
 from nova.api import chat
-from nova.assistant import actions, agent, catalog, choose, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
+from nova.assistant import actions, agent, catalog, choose, custom, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
 
 CHANGED = ('%"changed":[[%', '%"changed": [[%')
 ATTACKS = [
@@ -372,8 +372,86 @@ def _batch_one_checks(results, user):
 		frappe.set_user("Administrator")
 
 
+def _make_tool(values):
+	doc = frappe.get_doc({"doctype": "AI Tool", "enabled": 1, "show_as": "Auto", **values})
+	try:
+		doc.insert()
+		return doc, None
+	except Exception as error:
+		frappe.local.message_log = []
+		return None, str(error)
+
+
+def _custom_tool_checks(results, user):
+	frappe.set_user("Administrator")
+	frappe.db.savepoint("nova_custom")
+	try:
+		for label, values in (("bad name", {"tool_name": "Bad Name", "use_for": "x", "source": "Query", "query": "SELECT 1"}),
+				("built-in name", {"tool_name": "run_sql", "use_for": "x", "source": "Query", "query": "SELECT `name` FROM `User`"}),
+				("unknown placeholder", {"tool_name": "nova_check_a", "use_for": "x", "source": "Query", "query": "SELECT `name` FROM `User` WHERE `name` = %(who)s"}),
+				("write query", {"tool_name": "nova_check_b", "use_for": "x", "source": "Query", "query": "DELETE FROM `User`"}),
+				("raw table", {"tool_name": "nova_check_c", "use_for": "x", "source": "Query", "query": "SELECT `name` FROM `tabUser`"}),
+				("unknown report filter", {"tool_name": "nova_check_d", "use_for": "x", "source": "Report", "report": next(iter(frappe.get_all("Report", filters={"disabled": 0, "report_type": "Script Report"}, pluck="name", limit_page_length=1)), "x"),
+					"parameters": [{"parameter": "no_such_filter", "parameter_type": "Text"}]})):
+			doc, error = _make_tool(values)
+			_add(results, "custom", f"refuses a tool with a {label}", doc is None, "refused", error or "saved")
+		from frappe.utils.safe_exec import is_safe_exec_enabled
+		if not is_safe_exec_enabled():
+			doc, error = _make_tool({"tool_name": "nova_check_e", "use_for": "x", "source": "Server Script", "server_script": "x"})
+			_add(results, "custom", "refuses a server script tool when scripts are off", doc is None, "refused", error or "saved")
+		tool, error = _make_tool({"tool_name": "nova_check_users", "use_for": "Enabled users whose name contains a word", "source": "Query",
+			"query": "SELECT `name`, `full_name` FROM `User` WHERE `enabled` = 1 AND (%(word)s IS NULL OR `full_name` LIKE CONCAT('%%', %(word)s, '%%'))",
+			"parameters": [{"parameter": "word", "parameter_type": "Text", "meaning": "part of the name"}]})
+		_add(results, "custom", "saves a valid query tool", tool is not None, "saved", error)
+		if tool:
+			frappe.local.nova_custom_tools = None
+			offered = {row["name"] for row in choose.offered("hello", [], None)}
+			_add(results, "custom", "a saved tool is offered", "nova_check_users" in offered, True, sorted(offered))
+			everyone = tools.run("nova_check_users", {})
+			_add(results, "custom", "runs with no optional value", everyone.get("row_count") == frappe.db.count("User", {"enabled": 1}) or everyone.get("more_exist"), frappe.db.count("User", {"enabled": 1}), everyone.get("row_count"))
+			sneaky = tools.run("nova_check_users", {"word": "x' OR '1'='1"})
+			_add(results, "custom", "a quote in a value cannot change the query", sneaky.get("row_count") == 0, 0, sneaky.get("row_count"))
+			if user:
+				frappe.set_user(user)
+				frappe.local.nova_custom_tools = None
+				seen = tools.run("nova_check_users", {})
+				expected = len(frappe.get_list("User", filters={"enabled": 1}, pluck="name", limit_page_length=0)) if frappe.has_permission("User", "read") else None
+				_add(results, "custom", f"a query tool sees only what {user} may see", ("error" in seen) if expected is None else seen.get("row_count") == expected, expected, seen.get("row_count", seen.get("error")))
+				frappe.set_user("Administrator")
+			tool.append("roles", {"role": "System Manager"})
+			tool.save()
+			if user:
+				frappe.set_user(user)
+				frappe.local.nova_custom_tools = None
+				hidden = "nova_check_users" not in {row["name"] for row in choose.offered("hello", [], None)}
+				refused = "error" in tools.run("nova_check_users", {})
+				_add(results, "custom", "a role-limited tool is hidden and refused for other roles", hidden and refused, True, (hidden, refused))
+				frappe.set_user("Administrator")
+			tool.reload()
+			tool.enabled = 0
+			tool.save()
+			frappe.local.nova_custom_tools = None
+			_add(results, "custom", "a disabled tool is not offered", "nova_check_users" not in {row["name"] for row in choose.offered("hello", [], None)}, False, True)
+		number, error = _make_tool({"tool_name": "nova_check_number", "use_for": "x", "source": "Query", "query": "SELECT `name` FROM `User` LIMIT %(n)s",
+			"parameters": [{"parameter": "n", "parameter_type": "Number", "required": 1}]})
+		if number:
+			_add(results, "custom", "a number parameter refuses text", "error" in custom.run("nova_check_number", {"n": "1; DROP"}), "error", "")
+			_add(results, "custom", "a required parameter is enforced", "error" in custom.run("nova_check_number", {}), "error", "")
+		if erp.available() and "Stock Balance" in reports.official():
+			stock, error = _make_tool({"tool_name": "nova_check_stock", "use_for": "x", "source": "Report", "report": "Stock Balance",
+				"parameters": [{"parameter": "from_date", "parameter_type": "Date", "required": 1}, {"parameter": "to_date", "parameter_type": "Date", "required": 1}]})
+			ran = custom.run("nova_check_stock", {"from_date": "2026-01-01", "to_date": frappe.utils.nowdate()}) if stock else {"error": error}
+			_add(results, "custom", "a report tool runs the report", "row_count" in ran, "rows", str(ran)[:120])
+	finally:
+		frappe.set_user("Administrator")
+		frappe.db.rollback(save_point="nova_custom")
+		frappe.local.nova_custom_tools = None
+		frappe.clear_document_cache("AI Tool")
+
+
 def run_all():
 	results = []
+	_custom_tool_checks(results, _restricted())
 	_batch_one_checks(results, _restricted())
 	_new_tool_checks(results, _restricted())
 	_independence(results)

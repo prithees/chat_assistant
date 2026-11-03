@@ -1,0 +1,149 @@
+{
+ "actions": [],
+ "creation": "2026-11-03 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "tool_name",
+  "enabled",
+  "column_break_head",
+  "source",
+  "show_as",
+  "use_section",
+  "use_for",
+  "source_section",
+  "query",
+  "report",
+  "server_script",
+  "parameters_section",
+  "parameters",
+  "access_section",
+  "roles"
+ ],
+ "fields": [
+  {
+   "fieldname": "tool_name",
+   "fieldtype": "Data",
+   "label": "Tool Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Query\nReport\nServer Script",
+   "default": "Query",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "show_as",
+   "fieldtype": "Select",
+   "label": "Show As",
+   "options": "Auto\nTable\nChart",
+   "default": "Auto"
+  },
+  {
+   "fieldname": "use_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "use_for",
+   "fieldtype": "Small Text",
+   "label": "Use For",
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_section",
+   "fieldtype": "Section Break",
+   "label": "Source"
+  },
+  {
+   "fieldname": "query",
+   "fieldtype": "Code",
+   "label": "Query",
+   "options": "SQL",
+   "depends_on": "eval:doc.source=='Query'",
+   "mandatory_depends_on": "eval:doc.source=='Query'"
+  },
+  {
+   "fieldname": "report",
+   "fieldtype": "Link",
+   "label": "Report",
+   "options": "Report",
+   "depends_on": "eval:doc.source=='Report'",
+   "mandatory_depends_on": "eval:doc.source=='Report'"
+  },
+  {
+   "fieldname": "server_script",
+   "fieldtype": "Link",
+   "label": "Server Script",
+   "options": "Server Script",
+   "depends_on": "eval:doc.source=='Server Script'",
+   "mandatory_depends_on": "eval:doc.source=='Server Script'"
+  },
+  {
+   "fieldname": "parameters_section",
+   "fieldtype": "Section Break",
+   "label": "Parameters"
+  },
+  {
+   "fieldname": "parameters",
+   "fieldtype": "Table",
+   "label": "Parameters",
+   "options": "AI Tool Parameter"
+  },
+  {
+   "fieldname": "access_section",
+   "fieldtype": "Section Break",
+   "label": "Access"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles",
+   "options": "AI Tool Role"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-03 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Tool",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "field:tool_name",
+ "naming_rule": "By fieldname",
+ "title_field": "tool_name",
+ "track_changes": 1
+}

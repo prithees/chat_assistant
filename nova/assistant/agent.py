@@ -78,7 +78,12 @@ def system(text, me, rows, context, offered=None):
 	examples = sql.examples(text, names, me, 5)
 	official = reports.official()
 	have = {tool["name"] for tool in offered or tools.TOOLS}
+	builtin = {tool["name"] for tool in tools.TOOLS}
+	own = [tool for tool in offered or [] if tool["name"] not in builtin]
 	guide = "\n".join(line for needs, line in GUIDE if have & set(needs))
+	if own:
+		guide = ("- First check the company's own tools. The company made each one for exactly the questions it describes, so when a question matches one, call it straight away "
+			"instead of find_tables, run_sql, run_report or any other tool:\n" + "\n".join(f"  - {tool['name']}: {tool['description']}" for tool in own) + "\n" + guide)
 	if official and "run_report" in have:
 		guide += f"\n- Official accounting figures (receivable, payable, ledger, balances, profit, trial balance) for the whole company: run_report, not your own query. These reports exist: {', '.join(official)}."
 	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{_page(context)}{_memo(rows)}\n\n"
@@ -86,7 +91,8 @@ def system(text, me, rows, context, offered=None):
 		"- Only the last lookup is shown to the user as a table or chart. Lookups made only to find something (which record, which name) are not what the user asked for.\n\n"
 		"Query rules:\n" + sql.notes() + ("\n\nExample queries:\n" + examples if examples else "") + "\n\n"
 		"Answering: answer only from tool results for anything about this company's records, people, money or dates. Never guess a number, name or date; say so when nothing was found. "
-		"When a name the user gave matches nothing, call match_name. If one match is clearly closest, answer for it and start with what you did (I found no tc2; I used TS 2). If several are equally close, ask with ask_user. "
+		"When a name the user gave matches nothing at all, call match_name. If one match is clearly closest, answer for it and start with what you did (I found no tc2; I used TS 2). If several are equally close, ask with ask_user. "
+		"A name that matched in different capitals or as part of a longer name (grant plastics -> Grant Plastics Ltd.) is a match: just answer, without saying you found no match. Always give the figures the user asked for. "
 		"Say what a figure covers if you could not apply part of the question, and never add up quantities kept in different units (for example Nos and Meter). If a tool says the user has no access, or a table says this user may only see some columns and the one asked for is not among them, say plainly that they do not have access; never report that as zero or as not existing. "
 		f"Be brief: under 120 words, plain sentences, '- ' bullets, **bold** for key figures, no headings, no tables. Write money in {sql.currency()} and dates like 15 Oct 2026. "
 		"Never mention SQL, queries, tables, columns or tools. Link every record you mention as [[Doctype/id|readable title]], using the exact table name and its real id; only ids returned by a tool can be linked, never a status or group value; child rows are never linked, link their parent. "

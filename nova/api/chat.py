@@ -129,7 +129,7 @@ def _reply(text, answer, source, started, outcome="answered"):
 
 
 def _reset():
-	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows"):
+	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows", "nova_custom_tools"):
 		setattr(frappe.local, name, None)
 
 
@@ -263,6 +263,21 @@ def export(log):
 	frappe.response["type"] = "download"
 	frappe.response["filename"] = f"nova-{log}.csv"
 	frappe.response["filecontent"] = buffer.getvalue().encode("utf-8-sig")
+
+
+@frappe.whitelist(methods=["POST"])
+def try_tool(name, values=None):
+	from nova.assistant import custom
+	frappe.only_for("System Manager")
+	guard.start()
+	_reset()
+	values = frappe.parse_json(values) if isinstance(values, str) else (values or {})
+	result = custom.run(guard.text(name, _("Tool"), 140, required=True), values if isinstance(values, dict) else {}, ignore_enabled=True)
+	table = getattr(frappe.local, "nova_table", None)
+	if table:
+		result = {**result, "rows": table["rows"][:20], "row_count": table["total"]}
+	frappe.db.rollback()
+	return result
 
 
 @frappe.whitelist(methods=["POST"])

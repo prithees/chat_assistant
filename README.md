@@ -35,6 +35,21 @@ An AI agent picks from these tools and can use several for one question. Every t
 
 Each question is offered only the tools it is likely to need (`assistant/choose.py`); the core lookup tools are always offered.
 
+## Your own tools
+
+System Managers can add tools in **AI Tool** without code. Each tool has:
+
+- **Tool Name**: small letters and underscores, for example `unpaid_invoices_of_customer`.
+- **Use For**: the questions it answers. The AI reads this to decide when to use it.
+- **Source**:
+  - **Query**: one SELECT in the same form the AI writes, with plain table names in backticks and `%(name)s` for each parameter. It runs as the asking user, so it only sees their records. Use `%(name)s IS NULL OR ...` for an optional parameter.
+  - **Report**: a report of the site; parameter names must be the report's filter names.
+  - **Server Script**: an API server script. Parameters arrive in `frappe.form_dict`; set `frappe.response["message"]` to the answer (a list of rows becomes a table). Needs server scripts switched on for the bench. The script runs with full server rights, so it must check permissions itself.
+- **Parameters**: name, type (Text, Number, Date, Yes or No), required, and what it means.
+- **Roles**: who may use it; empty means everyone.
+
+Use **Try** on the form to run it before switching it on. The AI uses a company tool before its own lookups when the question matches it.
+
 ## Answer tests
 
 `bench --site <site> execute nova.assistant.evals.run` asks real questions through the AI and compares the figures with the database. It uses AI credits. Apps can add questions through a `nova_evals` hook returning `[{"question": ..., "expect": [numbers]}]` or `"words": [regex]`.

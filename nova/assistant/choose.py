@@ -2,7 +2,7 @@ import re
 
 import frappe
 
-from nova.assistant import erp, tools
+from nova.assistant import custom, erp, tools
 
 CORE = ("find_tables", "run_sql", "run_report", "get_record", "list_records", "aggregate", "calculate", "ask_user", "match_name")
 GROUPS = (
@@ -32,4 +32,4 @@ def offered(text, rows, context):
 		names.update(GROUPS[0][0])
 	if not erp.available():
 		names -= ERP_ONLY
-	return [tool for tool in tools.TOOLS if tool["name"] in names]
+	return custom.schemas() + [tool for tool in tools.TOOLS if tool["name"] in names]
