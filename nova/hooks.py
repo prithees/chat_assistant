@@ -6,3 +6,10 @@ app_email = "core@thirvusoft.co.in"
 app_license = "mit"
 
 app_include_js = ["nova_dock.bundle.js"]
+
+doc_events = {
+	"*": {
+		"validate": "nova.assistant.validations.on_validate",
+		"before_submit": "nova.assistant.validations.on_submit",
+	}
+}

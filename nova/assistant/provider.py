@@ -142,6 +142,14 @@ def claude(system, messages, chain=None, tools=None, tool_choice=None, max_token
 	last.raise_for_status()
 
 
+def complete(system, messages, timeout=25):
+	if openai_mode():
+		message, _used = openai(system, messages, timeout=timeout)
+		return str(message.get("content") or ""), _used
+	data, model = claude(system, messages, timeout=timeout)
+	return _text(data), model
+
+
 def converse(system, text, rows, tools, run, rounds=12, review=None):
 	messages = history(rows) + [{"role": "user", "content": text}]
 	reviewed = review is None

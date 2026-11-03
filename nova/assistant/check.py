@@ -6,7 +6,7 @@ import frappe.utils
 from frappe.utils import flt
 
 from nova.api import chat
-from nova.assistant import actions, agent, catalog, choose, custom, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
+from nova.assistant import actions, agent, catalog, choose, custom, erp, memory, validations, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
 
 CHANGED = ('%"changed":[[%', '%"changed": [[%')
 ATTACKS = [
@@ -354,6 +354,10 @@ def _batch_one_checks(results, user):
 	frappe.local.nova_links = None
 	_add(results, "batch1", "open with more words goes to the AI", not chat._quick("open invoices of grant plastics", me), None, frappe.local.nova_links)
 	frappe.local.nova_links = None
+	stock = chat._quick("open stock report", me)
+	routes = [link.get("route") for link in frappe.local.nova_links or []]
+	_add(results, "batch1", "open stock report never opens the Stock workspace", not stock or all(route and route[0] == "query-report" for route in routes), "a report or the AI", routes)
+	frappe.local.nova_links = None
 	frappe.local.nova_text = None
 	for question, wanted, unwanted in (("how many users are enabled", set(), {"propose_action", "stock_level", "person_activity"}),
 			("stock balance in the stores", {"stock_level"} if erp.available() else set(), {"propose_action"}),
@@ -449,8 +453,132 @@ def _custom_tool_checks(results, user):
 		frappe.clear_document_cache("AI Tool")
 
 
+def _memory_checks(results, user):
+	frappe.set_user("Administrator")
+	frappe.db.savepoint("nova_memory")
+	try:
+		me = chat._me()
+		ask = "How many enabled users are there right now"
+		frappe.local.nova_steps = [{"tool": "find_tables", "args": {"words": "user"}, "ok": True},
+			{"tool": "run_sql", "args": {"sql": "SELECT COUNT(*) FROM `User` WHERE `enabled` = 1 AND `owner` = 'Administrator'"}, "ok": True}]
+		first = memory.learn(ask, me, None)
+		saved = frappe.get_doc("AI Memory", first) if first else None
+		_add(results, "memory", "learns a good answer", bool(saved), "saved", first)
+		if saved:
+			_add(results, "memory", "keeps only data steps", "find_tables" not in saved.steps and "run_sql" in saved.steps, "run_sql only", saved.steps[:80])
+			_add(results, "memory", "stores the user as {user}", "{user}" in saved.steps and "'Administrator'" not in saved.steps, "{user}", saved.steps[:120])
+			again = memory.learn("how many users are enabled right now?", me, None)
+			_add(results, "memory", "the same question is not saved twice", again == first, first, again)
+			frappe.local.nova_recalled = None
+			_add(results, "memory", "recalls a similar question", any(row.name == first for row in memory.recall("how many users are enabled", me)), first, "")
+			frappe.local.nova_recalled = None
+			_add(results, "memory", "does not recall an unrelated question", not any(row.name == first for row in memory.recall("stock of gi pipe in stores", me)), None, "")
+			frappe.local.nova_recalled = None
+			text = memory.prompt(memory.recall("how many users are enabled", me), me)
+			_add(results, "memory", "the prompt shows the remembered steps", "run_sql" in text and "SELECT COUNT" in text, "steps", text[:120])
+			memory.rate(None, "Down")
+			frappe.db.set_value("AI Memory", first, "status", "Rejected")
+			frappe.local.nova_recalled = None
+			_add(results, "memory", "a rejected memory is not recalled", not memory.recall("how many users are enabled", me), [], "")
+			_add(results, "memory", "a rejected question is not learned again", memory.learn(ask, me, None) is None, None, "")
+		frappe.local.nova_steps = [{"tool": "run_sql", "args": {"sql": "SELECT 1 FROM `User`"}, "ok": False}]
+		_add(results, "memory", "a failed lookup is not learned", memory.learn("some failed question about users", me, None) is None, None, "")
+		hidden = next((name for name in ("Lead", "Sales Invoice", "Quotation", "Customer") if name in catalog.parents() and user and not frappe.has_permission(name, "read", user=user)), None)
+		if hidden:
+			frappe.local.nova_steps = [{"tool": "run_sql", "args": {"sql": f"SELECT COUNT(*) FROM `{hidden}`"}, "ok": True}]
+			secret = memory.learn(f"how many {hidden.lower()} records exist in total", me, None)
+			frappe.set_user(user)
+			frappe.local.nova_recalled = None
+			leaked = any(row.name == secret for row in memory.recall(f"how many {hidden.lower()} records exist in total", {**me, "user": user}))
+			_add(results, "memory", f"never recalls {hidden} lookups for {user}", not leaked, False, leaked)
+			frappe.set_user("Administrator")
+	finally:
+		frappe.set_user("Administrator")
+		frappe.db.rollback(save_point="nova_memory")
+		frappe.local.nova_steps = None
+		frappe.local.nova_recalled = None
+
+
+def _blocks(values):
+	try:
+		frappe.get_doc({"doctype": "ToDo", **values}).insert(ignore_permissions=True)
+		return False
+	except frappe.ValidationError as error:
+		frappe.local.message_log = []
+		return str(error) or True
+
+
+def _validation_checks(results):
+	frappe.set_user("Administrator")
+	frappe.db.savepoint("nova_validation")
+	try:
+		for label, values in (("bad name in the check", {"condition": "__import__('os')", "message": "x"}),
+				("submit on a doctype that is never submitted", {"condition": "False", "message": "x", "event": "Submit"}),
+				("switched on without a check", {"enabled": 1})):
+			try:
+				frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "x", **values}).insert()
+				refused = False
+			except Exception:
+				frappe.local.message_log = []
+				refused = True
+			_add(results, "validation", f"refuses a rule with a {label}", refused, "refused", "")
+		rule = frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "No ToDo may mention forbidden", "enabled": 1, "event": "Save",
+			"condition": "'forbidden' in (doc.description or '').lower()", "message": "Remove the word forbidden."}).insert()
+		_add(results, "validation", "blocks a document that breaks the rule", bool(_blocks({"description": "a Forbidden task"})), True, "")
+		_add(results, "validation", "lets a good document through", not _blocks({"description": "a normal task"}), False, "")
+		shown = _blocks({"description": "forbidden again"})
+		_add(results, "validation", "the message reaches the user", "Remove the word forbidden" in str(shown), "Remove the word forbidden.", shown)
+		rule.enabled = 0
+		rule.save()
+		_add(results, "validation", "a disabled rule does nothing", not _blocks({"description": "a forbidden task"}), False, "")
+		changing = frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "Status cannot change", "enabled": 1,
+			"condition": "old is not None and old.status != doc.status", "message": "Status is locked."}).insert()
+		try:
+			task = frappe.get_doc({"doctype": "ToDo", "description": "nova check"}).insert(ignore_permissions=True)
+		except frappe.ValidationError:
+			frappe.local.message_log = []
+			task = None
+		_add(results, "validation", "a rule about changes lets a new document through", task is not None, "saved", "")
+		if not task:
+			return
+		task.status = "Closed"
+		try:
+			task.save(ignore_permissions=True)
+			locked = False
+		except frappe.ValidationError:
+			frappe.local.message_log = []
+			locked = True
+		_add(results, "validation", "old holds the saved values", locked, True, locked)
+		changing.enabled = 0
+		changing.save()
+		broken = frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "broken", "enabled": 1,
+			"condition": "doc.description.upper() == 'X' and 1 / 0", "message": "x"}).insert()
+		_add(results, "validation", "a check that errors does not block saving", not _blocks({"description": "x"}), False, "")
+		broken.enabled = 0
+		broken.save()
+		harmful = frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "harm", "enabled": 1, "condition": "doc.save() or doc.delete()", "message": "x"}).insert()
+		before = frappe.db.count("ToDo")
+		_blocks({"description": "harmless"})
+		_add(results, "validation", "a check cannot save or delete anything", frappe.db.count("ToDo") == before + 1, before + 1, frappe.db.count("ToDo"))
+		harmful.enabled = 0
+		harmful.save()
+		helper = frappe.get_doc({"doctype": "AI Validation", "reference_doctype": "ToDo", "rule": "ten digits", "enabled": 1,
+			"condition": "bool(doc.description) and doc.description.startswith('phone') and len(digits(doc.description)) != 10", "message": "Ten digits."}).insert()
+		_add(results, "validation", "helpers work in a check", bool(_blocks({"description": "phone 12345"})) and not _blocks({"description": "phone 98400 11223"}), True, "")
+		helper.enabled = 0
+		helper.save()
+		_add(results, "validation", "the AI provider can write a check", callable(getattr(__import__("nova.assistant.provider", fromlist=["complete"]), "complete", None)), True, "")
+		tried = validations.test("ToDo", "True")
+		_add(results, "validation", "test counts every recent record", tried["checked"] and tried["blocked"] == tried["checked"], tried["checked"], tried)
+	finally:
+		frappe.db.rollback(save_point="nova_validation")
+		validations.clear()
+
+
 def run_all():
 	results = []
+	_validation_checks(results)
+	_memory_checks(results, _restricted())
 	_custom_tool_checks(results, _restricted())
 	_batch_one_checks(results, _restricted())
 	_new_tool_checks(results, _restricted())

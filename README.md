@@ -50,6 +50,16 @@ System Managers can add tools in **AI Tool** without code. Each tool has:
 
 Use **Try** on the form to run it before switching it on. The AI uses a company tool before its own lookups when the question matches it.
 
+## Validations from a rule
+
+In **AI Validation**, pick a document type and write the rule in words, for example "A lead's mobile number must be exactly 10 digits".
+
+- **Write Check** asks the AI for a one-line condition that is true when a document breaks the rule, plus the message to show.
+- **Test** runs the condition on the last 200 records and shows how many would have been blocked.
+- Once **Enabled**, every save (or submit, with **Check On: Submit**) of that document type is checked, from the desk, the API, imports and mobile apps alike.
+
+A condition can use `doc` (the document, with its table rows), `old` (the last saved version, empty for a new document), `user`, `roles`, date helpers, `digits`, `matches`, and `exists`, `value` and `count` to look at other records. It sees a read-only copy and cannot change data. If a condition errors on a document, saving goes ahead and the error is written to Error Log. Read the condition before enabling it: the AI may cover only part of what the rule meant.
+
 ## Memory
 
 After every answer drawn from the data, NOVA saves the question and the lookups that produced it in **AI Memory** (the current user's id is stored as `{user}`). For a new question that reads alike, the remembered lookups are shown to the AI as the approach to reuse, with dates and names worked out again for the new question. A user is only reminded of lookups on data they may read.

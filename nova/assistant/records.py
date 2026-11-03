@@ -391,6 +391,10 @@ def navigate(args):
 	scored.sort(key=lambda item: (-item[0], len(item[1])))
 	if not scored:
 		return {"error": _("Nothing to open matches {0}.").format(cstr(args.get("text")))}
+	if args.get("exact") and hint:
+		scored = [row for row in scored if row[3] == hint]
+		if not scored:
+			return {"error": _("No exact match.")}
 	best = scored[0]
 	if args.get("exact") and _plain(best[1]) != wanted:
 		return {"error": _("No exact match.")}
