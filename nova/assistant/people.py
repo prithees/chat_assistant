@@ -1,11 +1,17 @@
+import re
+import time
+
 import frappe
 from frappe import _
 from frappe.permissions import has_permission
-from frappe.utils import add_days, cstr, get_datetime, getdate, nowdate, strip_html_tags
+from frappe.utils import add_days, cstr, get_datetime, get_fullname, getdate, nowdate, strip_html_tags
 
 from nova.assistant import extensions
 
 SHOWN = 8
+ACTIVITY_TYPES = 80
+ACTIVITY_SECONDS = 12
+SKIP_ACTIVITY = {"Version", "Comment", "Communication", "Route History", "Email Queue", "AI Question", "Deleted Document", "DocShare", "File", "Prepared Report"}
 PTYPES = ("read", "write", "create", "submit", "cancel", "delete", "print", "export", "report", "share")
 
 
@@ -107,4 +113,118 @@ def why_no_access(args):
 		extra = extensions.table_filters(doctype, user)
 		if extra and allowed:
 			out["hidden_by_app_rule"] = not frappe.get_list(doctype, filters=[[doctype, "name", "=", name]] + extra, pluck="name", limit_page_length=1)
+	return out
+
+
+def _resolve(text):
+	text = cstr(text).strip()
+	users = []
+	if frappe.db.exists("User", text):
+		users = [text]
+	else:
+		words = [word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1]
+		if words:
+			users = frappe.get_all("User", filters=[["User", "full_name", "like", f"%{word}%"] for word in words] + [["User", "enabled", "=", 1], ["User", "user_type", "=", "System User"]], pluck="name", limit_page_length=6)
+	employees = []
+	if frappe.db.table_exists("Employee") and frappe.has_permission("Employee", "read"):
+		if users:
+			employees = frappe.get_list("Employee", filters={"user_id": ("in", users)}, fields=["name", "employee_name", "user_id"], limit_page_length=6)
+		if not employees:
+			words = [word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1]
+			if words:
+				employees = frappe.get_list("Employee", filters=[["Employee", "employee_name", "like", f"%{word}%"] for word in words], fields=["name", "employee_name", "user_id"], limit_page_length=6)
+	people = {}
+	for user in users:
+		people[user] = {"user": user, "name": get_fullname(user), "employee": None}
+	for row in employees:
+		key = row.user_id or row.name
+		people.setdefault(key, {"user": row.user_id, "name": row.employee_name, "employee": None})["employee"] = row.name
+	return list(people.values())
+
+
+def _created(user, frm, to, stop):
+	from nova.assistant import catalog, tools
+	own = set(catalog.own())
+	names = [name for name in catalog.parents() if name not in SKIP_ACTIVITY and not name.endswith(" Log") and not frappe.get_meta(name).istable]
+	names.sort(key=lambda name: (name not in own, not frappe.get_meta(name).is_submittable, name))
+	out = []
+	partial = False
+	for doctype in names[:ACTIVITY_TYPES]:
+		if time.time() > stop:
+			partial = True
+			break
+		if not frappe.has_permission(doctype, "read"):
+			continue
+		result = tools.tool_aggregate({"doctype": doctype, "measure": "count", "filters": {"owner": user}, "date_field": "creation", "from_date": frm, "to_date": to})
+		if not result.get("error") and result.get("value"):
+			out.append({"doctype": doctype, "created": result["value"]})
+	out.sort(key=lambda row: -row["created"])
+	return out[:12], partial or len(names) > ACTIVITY_TYPES
+
+
+def _edited(user, frm, to):
+	rows = frappe.db.sql("SELECT ref_doctype, COUNT(DISTINCT docname) FROM `tabVersion` WHERE owner = %s AND creation BETWEEN %s AND %s GROUP BY ref_doctype ORDER BY COUNT(DISTINCT docname) DESC LIMIT 30",
+		(user, f"{frm} 00:00:00", f"{to} 23:59:59"))
+	return [{"doctype": doctype, "records_changed": count} for doctype, count in rows if frappe.db.exists("DocType", doctype) and frappe.has_permission(doctype, "read")][:12]
+
+
+def _tasks(user, frm, to):
+	if not frappe.has_permission("ToDo", "read"):
+		return None
+	count = lambda filters: len(frappe.get_list("ToDo", filters={"allocated_to": user, **filters}, pluck="name", limit_page_length=1000))
+	return {"assigned_in_period": count({"creation": ("between", [f"{frm} 00:00:00", f"{to} 23:59:59"])}),
+		"closed_in_period": count({"status": "Closed", "modified": ("between", [f"{frm} 00:00:00", f"{to} 23:59:59"])}),
+		"open_now": count({"status": "Open"}), "overdue_now": count({"status": "Open", "date": ("<", nowdate())})}
+
+
+def _employee_records(employee, frm, to, stop):
+	from frappe.desk.form.linked_with import get_linked_doctypes
+	from nova.assistant import tools
+	out = []
+	for doctype, info in list(get_linked_doctypes("Employee").items()):
+		if time.time() > stop or len(out) >= 15:
+			break
+		if info.get("get_parent") or doctype in SKIP_ACTIVITY or doctype.endswith(" Log") or not frappe.db.exists("DocType", doctype) or not frappe.has_permission(doctype, "read"):
+			continue
+		fields = info.get("fieldname") or []
+		for field in (fields if isinstance(fields, list) else [fields])[:2]:
+			if info.get("child_doctype"):
+				continue
+			result = tools.tool_aggregate({"doctype": doctype, "measure": "count", "filters": {field: employee}, "date_field": "creation", "from_date": frm, "to_date": to})
+			if not result.get("error") and result.get("value"):
+				out.append({"doctype": doctype, "via": field, "records": result["value"]})
+	out.sort(key=lambda row: -row["records"])
+	return out
+
+
+def _attendance(employee, frm, to):
+	if not frappe.db.table_exists("Attendance") or not frappe.has_permission("Attendance", "read"):
+		return None
+	rows = frappe.get_list("Attendance", filters={"employee": employee, "docstatus": 1, "attendance_date": ("between", [frm, to])}, fields=["status"], limit_page_length=1000)
+	counts = {}
+	for row in rows:
+		counts[row.status] = counts.get(row.status, 0) + 1
+	return counts or None
+
+
+def person_activity(args):
+	from nova.assistant import tools
+	people = _resolve(args.get("person"))
+	if not people:
+		return {"error": _("No person called {0}.").format(args.get("person")), "hint": "Try match_name."}
+	if len(people) > 1:
+		return {"error": _("Several people match. Ask which one."), "matches": people}
+	person = people[0]
+	frm, to = tools._dates({"period": args.get("period") or ("month" if not args.get("from_date") else None), "from_date": args.get("from_date"), "to_date": args.get("to_date")})
+	frm, to = frm or str(getdate(nowdate()).replace(day=1)), to or nowdate()
+	stop = time.time() + ACTIVITY_SECONDS
+	out = {"person": person["name"], "user": person["user"], "employee": person["employee"], "from": frm, "to": to,
+		"note": "These are activity counts, not a judgement of quality. Say what they show and that they cover only records the asker can see."}
+	if person["user"]:
+		out["created"], out["partial"] = _created(person["user"], frm, to, stop)
+		out["edited"] = _edited(person["user"], frm, to)
+		out["tasks"] = _tasks(person["user"], frm, to)
+	if person["employee"]:
+		out["employee_records"] = _employee_records(person["employee"], frm, to, stop)
+		out["attendance"] = _attendance(person["employee"], frm, to)
 	return out

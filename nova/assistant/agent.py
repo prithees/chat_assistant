@@ -4,7 +4,7 @@ import re
 import frappe
 from frappe.utils import flt, formatdate, getdate, nowdate
 
-from nova.assistant import provider, reports, sql, tools
+from nova.assistant import choose, provider, reports, sql, tools
 
 MEMO = "nova:memo:"
 MEMO_LIFE = 1800
@@ -50,28 +50,39 @@ def _page(context):
 	return ""
 
 
-def system(text, me, rows, context):
+GUIDE = (
+	(("get_record",), "- Exact fields of one record: get_record."),
+	(("search_text",), "- Comments, long notes and attached files of a record: search_text with doctype and name. Words someone wrote (complaints, reasons, remarks): search_text straight away, never run_sql or find_tables."),
+	(("run_sql",), "- Counts, totals, lists, rankings: run_sql. Call find_tables first to find the table names, then find_tables with tables=[...] for the columns."),
+	(("compare_periods",), "- This period against the last one: compare_periods. Why, compare or trend questions: run several lookups, compare the figures, then explain what changed and name the biggest causes."),
+	(("search_docs",), "- How do I, policy, rules, process: search_docs first; if it finds nothing, you may answer in general terms and say this is general guidance, not the company's own document."),
+	(("propose_action",), "- Requests to create or change something, or to add a comment: propose_action. It only shows the user a confirm card, and nothing is saved until they confirm, so never say it is done and never link a record that does not exist yet. "
+		"Use only values the user gave or a tool returned; never make up an email, phone number or any other value. If something required is missing, ask for it with ask_user. You cannot submit, cancel or delete."),
+	(("ask_user",), "- When the answer depends on something you cannot work out, such as which of two different people, use ask_user. Do not ask if you can look it up."),
+	(("calculate",), "- Any figure you work out yourself (difference, percentage, average, share, total of a few numbers): calculate. Never do arithmetic in your head."),
+	(("record_history", "linked_records"), "- Who changed what on a record: record_history. What was made from a record or is connected to it: linked_records."),
+	(("my_day",), "- What should I do today, my tasks, my approvals, my notifications: my_day."),
+	(("why_no_access",), "- Why the user cannot see or do something: why_no_access."),
+	(("person_activity",), "- How a person performed or what they did: person_activity. Report the counts it gives and what they cover; do not judge the person beyond them."),
+	(("find_duplicates", "missing_data"), "- Duplicate records: find_duplicates. Empty fields: missing_data."),
+	(("stock_level",), "- Stock on hand, stock value, quantity in a warehouse: stock_level, never your own query on stock tables."),
+	(("party_summary",), "- One customer's or supplier's outstanding, dues, orders or payments: party_summary."),
+	(("navigate", "open_view"), "- Only when the user asks to open or go to something: navigate for a settings page, report, page or workspace by name; open_view for a filtered list, a record or a new form. "
+		"When they ask to list or show records, show them with run_sql instead. Never write a URL."),
+	(("print_link",), "- A PDF of a record: print_link."),
+)
+
+
+def system(text, me, rows, context, offered=None):
 	names = sql.tables(frappe.session.user)
 	examples = sql.examples(text, names, me, 5)
 	official = reports.official()
+	have = {tool["name"] for tool in offered or tools.TOOLS}
+	guide = "\n".join(line for needs, line in GUIDE if have & set(needs))
+	if official and "run_report" in have:
+		guide += f"\n- Official accounting figures (receivable, payable, ledger, balances, profit, trial balance) for the whole company: run_report, not your own query. These reports exist: {', '.join(official)}."
 	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{_page(context)}{_memo(rows)}\n\n"
-		"Work with the tools until you can answer. Use as many as the question needs:\n"
-		"- Exact fields of one record: get_record. Its comments, long notes and attached files: search_text with doctype and name.\n"
-		"- Counts, totals, lists, rankings: run_sql. Call find_tables first to find the table names, then find_tables with tables=[...] for the columns.\n"
-		+ (f"- Official accounting and stock figures (customer or supplier outstanding, receivable, payable, ledger, balances, profit, stock balance): use run_report, not your own query. These reports exist: {', '.join(official)}.\n" if official else "") +
-		"- Why, compare or trend questions: run several queries, compare the figures, then explain what changed and name the biggest causes.\n"
-		"- How do I, policy, rules, process: search_docs first; if it finds nothing, you may answer in general terms and say this is general guidance, not the company's own document.\n"
-		"- Words someone wrote (complaints, reasons, remarks, comments): use search_text straight away, never run_sql or find_tables.\n"
-		"- Requests to create or change something, or to add a comment: propose_action. It only shows the user a confirm card, and nothing is saved until they confirm, so never say it is done and never link a record that does not exist yet. "
-		"Use only values the user gave or a tool returned; never make up an email, phone number or any other value. If something required is missing, ask for it with ask_user. You cannot submit, cancel or delete.\n"
-		"- When the answer depends on something you cannot work out, such as which of two different people, use ask_user. Do not ask if you can look it up.\n"
-		"- Any figure you work out yourself (difference, percentage, average, share, total of a few numbers): calculate. Never do arithmetic in your head.\n"
-		"- This period against the last one: compare_periods.\n"
-		"- Who changed what on a record: record_history. What was made from a record or is connected to it: linked_records.\n"
-		"- What should I do today, my tasks, my approvals, my notifications: my_day.\n"
-		"- Why the user cannot see or do something: why_no_access.\n"
-		"- Duplicate records: find_duplicates. Empty fields: missing_data.\n"
-		"- Only when the user asks to open or go to a list, record, new form or report, or a list has over 100 rows: open_view. When they ask to list or show records, show them with run_sql instead. A PDF of a record: print_link. Never write a URL.\n"
+		"Work with the tools until you can answer. Use as many as the question needs:\n" + guide + "\n"
 		"- Only the last lookup is shown to the user as a table or chart. Lookups made only to find something (which record, which name) are not what the user asked for.\n\n"
 		"Query rules:\n" + sql.notes() + ("\n\nExample queries:\n" + examples if examples else "") + "\n\n"
 		"Answering: answer only from tool results for anything about this company's records, people, money or dates. Never guess a number, name or date; say so when nothing was found. "
@@ -129,4 +140,6 @@ def polish(answer):
 def answer(text, rows, me, context):
 	frappe.local.nova_text = text
 	frappe.local.nova_said = " ".join([text] + [row["text"] for row in rows if row.get("role") == "user"])
-	return polish(provider.converse(system(text, me, rows, context), text, rows, tools.TOOLS, tools.run, review=review_for(text)))
+	offered = choose.offered(text, rows, context)
+	frappe.local.nova_offered = [tool["name"] for tool in offered]
+	return polish(provider.converse(system(text, me, rows, context, offered), text, rows, offered, tools.run, review=review_for(text)))

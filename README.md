@@ -29,6 +29,11 @@ An AI agent picks from these tools and can use several for one question. Every t
 - `find_duplicates`, `missing_data`: repeated names, phones or emails, and empty fields.
 - `match_name`: near spellings when a name matches nothing.
 - `open_view`, `print_link`: buttons that open a list, record, new form or report, or download a PDF. A question that starts with "open" opens it straight away.
+- `navigate`: opens a settings page, report, page or workspace by its name.
+- `person_activity`: what one person created, changed and closed in a period, with records linked to them as an employee. Counts only cover what the asker can see.
+- `stock_level`, `party_summary` (ERPNext only): stock on hand from the stock ledger with units kept apart, and one customer's or supplier's balance per company, invoices, orders and payments.
+
+Each question is offered only the tools it is likely to need (`assistant/choose.py`); the core lookup tools are always offered.
 
 ## Answer tests
 

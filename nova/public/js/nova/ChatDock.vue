@@ -273,6 +273,8 @@ export default {
 		go(link) {
 			if (link.kind === "url") {
 				window.open(link.url, "_blank", "noopener");
+			} else if (link.kind === "route") {
+				frappe.set_route(...link.route);
 			} else if (link.kind === "new") {
 				frappe.new_doc(link.doctype, link.values || {});
 			} else if (link.kind === "form") {

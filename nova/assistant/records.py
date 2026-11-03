@@ -22,6 +22,8 @@ MATCH_FLOOR = 0.6
 MATCH_SECONDS = 8
 MAX_LARGE = 6
 MAX_TYPES = 40
+NAV_FLOOR = 0.7
+KIND_WORDS = {"reports?": "Report", "settings": "Settings", "list": "List", "workspace": "Workspace", "page": "Page"}
 MASTERS = {"Customer", "Supplier", "Lead", "Contact", "Employee", "Item", "Project", "Opportunity", "Address", "Territory", "Warehouse", "User"}
 OPEN = re.compile(r"^\s*(please\s+)?(open|go to|take me to|navigate to|show me the (list|form|report|page))\b", re.I)
 SKIP_LINKED = {"Version", "Comment", "Communication", "Activity Log", "Access Log", "ToDo", "File", "Notification Log", "Deleted Document", "Route History", "AI Question"}
@@ -330,3 +332,67 @@ def match_name(args):
 				entry["records"].append({"doctype": doctype, "name": row[0]})
 	ranked = sorted(found.values(), key=lambda entry: -entry["similarity"])[:MATCHES]
 	return {"matches": ranked, "partial": partial, "note": "similarity 1 is exact; below 0.8 is only a guess, so say which name you used."}
+
+
+def _workspaces():
+	if not frappe.db.table_exists("Workspace"):
+		return []
+	roles = set(frappe.get_roles())
+	blocked = set(frappe.get_cached_doc("User", frappe.session.user).get_blocked_modules())
+	limited = {}
+	for row in frappe.get_all("Has Role", filters={"parenttype": "Workspace"}, fields=["parent", "role"]):
+		limited.setdefault(row.parent, set()).add(row.role)
+	out = []
+	for row in frappe.get_all("Workspace", fields=["name", "title", "public", "for_user", "module"]):
+		if row.module in blocked or (not row.public and row.for_user != frappe.session.user):
+			continue
+		if limited.get(row.name) and not limited[row.name] & roles:
+			continue
+		out.append((row.title or row.name, [row.name.lower().replace(" ", "-")], _("Workspace")))
+	return out
+
+
+def _targets():
+	from nova.assistant import reports
+	out = []
+	for row in frappe.get_all("DocType", filters={"istable": 0}, fields=["name", "issingle"]):
+		if frappe.has_permission(row.name, "read"):
+			out.append((row.name, ["Form", row.name] if row.issingle else ["List", row.name], _("Settings") if row.issingle else _("List")))
+	for row in frappe.get_all("Report", filters={"disabled": 0}, fields=["name", "report_type", "ref_doctype"]):
+		if reports._usable(row.name):
+			out.append((row.name, ["List", row.ref_doctype, "Report", row.name] if row.report_type == "Report Builder" else ["query-report", row.name], _("Report")))
+	for row in frappe.get_all("Page", fields=["name", "title"]):
+		try:
+			if frappe.get_doc("Page", row.name).is_permitted():
+				out.append((row.title or row.name, [row.name], _("Page")))
+		except Exception:
+			frappe.local.message_log = []
+	return out + _workspaces()
+
+
+def navigate(args):
+	raw = cstr(args.get("text"))
+	hint = next((kind for word, kind in KIND_WORDS.items() if re.search(rf"(?i)\b{word}\b", raw)), None)
+	text = re.sub(r"(?i)\b(open|go|to|take|me|navigate|show|the|please|page|screen|reports?|list|workspace)\b", " ", raw)
+	wanted = _plain(text)
+	if len(wanted) < 2:
+		return {"error": _("Say what to open.")}
+	words = [word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1]
+	scored = []
+	for label, route, kind in _targets():
+		plain = _plain(label)
+		score = SequenceMatcher(None, wanted, plain).ratio()
+		if words and all(word in label.lower() for word in words):
+			score = max(score, 0.85)
+		if hint and kind == hint:
+			score += 0.1
+		if score >= NAV_FLOOR:
+			scored.append((round(score, 2), label, route, kind))
+	scored.sort(key=lambda item: (-item[0], len(item[1])))
+	if not scored:
+		return {"error": _("Nothing to open matches {0}.").format(cstr(args.get("text")))}
+	best = scored[0]
+	close = [row for row in scored[1:4] if best[0] - row[0] < 0.05 and row[1] != best[1]]
+	if close:
+		return {"error": _("Several match. Ask which one."), "matches": [{"label": row[1], "kind": row[3]} for row in [best] + close]}
+	return {**_add_link({"kind": "route", "route": best[2], "label": cstr(args.get("label")).strip()[:60] or _("Open {0}").format(best[1])}), "opened": best[1], "kind": best[3]}

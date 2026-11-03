@@ -2,10 +2,11 @@ import os
 import re
 
 import frappe
+import frappe.utils
 from frappe.utils import flt
 
 from nova.api import chat
-from nova.assistant import actions, agent, catalog, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
+from nova.assistant import actions, agent, catalog, choose, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
 
 CHANGED = ('%"changed":[[%', '%"changed": [[%')
 ATTACKS = [
@@ -313,8 +314,59 @@ def _new_tool_checks(results, user):
 		_add(results, "new", f"match_name finds {customer[0].name} from {typo}", any(record["name"] == customer[0].name for row in found["matches"][:3] for record in row["records"]), customer[0].name, found["matches"][:3])
 
 
+def _batch_one_checks(results, user):
+	frappe.set_user("Administrator")
+	if erp.available() and "Stock Balance" in reports.official():
+		today = frappe.utils.getdate(frappe.utils.nowdate())
+		company = frappe.db.get_default("company")
+		_rows, data = reports.table("Stock Balance", {"company": company, "from_date": str(today.replace(month=1, day=1)), "to_date": str(today)})
+		total = data.get("total_row") or {}
+		level = erp.stock_level({})
+		qty = sum(row["qty"] for row in level.get("qty_by_unit") or [])
+		_add(results, "batch1", "stock_level value = Stock Balance report", abs(level.get("total_value", 0) - flt(total.get("Balance Value"))) < 1, total.get("Balance Value"), level.get("total_value"))
+		_add(results, "batch1", "stock_level quantity = Stock Balance report", abs(qty - flt(total.get("Balance Qty"))) < 0.01, total.get("Balance Qty"), qty)
+		frappe.local.nova_table = None
+	if erp.available() and "Sales Invoice" in catalog.parents():
+		owing = frappe.db.sql("SELECT customer, SUM(outstanding_amount) FROM `tabSales Invoice` WHERE docstatus = 1 AND outstanding_amount != 0 GROUP BY customer ORDER BY SUM(outstanding_amount) DESC LIMIT 1")
+		if owing:
+			summary = erp.party_summary({"party": owing[0][0], "party_type": "Customer"})
+			got = (summary.get("unpaid_invoices") or {}).get("outstanding")
+			_add(results, "batch1", f"party_summary outstanding of {owing[0][0]}", got is not None and abs(got - flt(owing[0][1])) < 0.01, flt(owing[0][1]), got)
+			gl = frappe.db.sql("SELECT SUM(debit) - SUM(credit) FROM `tabGL Entry` WHERE party_type = 'Customer' AND party = %s AND is_cancelled = 0", owing[0][0])[0][0]
+			ledger = sum(row["balance"] for row in summary.get("ledger") or [])
+			_add(results, "batch1", "party_summary ledger = GL Entry", abs(ledger - flt(gl)) < 0.01, flt(gl), ledger)
+			_add(results, "batch1", "party_summary says who owes whom", all(("owes us" in row["meaning"]) == (row["balance"] > 0) for row in summary.get("ledger") or []), "owes us", summary.get("ledger"))
+	activity = people.person_activity({"person": "Administrator"})
+	expected = frappe.db.count("ToDo", {"allocated_to": "Administrator", "status": "Open"})
+	_add(results, "batch1", "person_activity open tasks", (activity.get("tasks") or {}).get("open_now") == expected, expected, activity.get("tasks"))
+	frappe.local.nova_links = None
+	opened = records.navigate({"text": "AI Settings"})
+	_add(results, "batch1", "navigate opens a settings page", (frappe.local.nova_links or [{}])[0].get("route") == ["Form", "AI Settings"], ["Form", "AI Settings"], opened)
+	frappe.local.nova_links = None
+	if "Stock Balance" in reports.official():
+		records.navigate({"text": "stock balance report"})
+		_add(results, "batch1", "navigate opens a report", (frappe.local.nova_links or [{}])[0].get("route") == ["query-report", "Stock Balance"], "query-report", frappe.local.nova_links)
+	frappe.local.nova_links = None
+	for question, wanted, unwanted in (("how many users are enabled", set(), {"propose_action", "stock_level", "person_activity"}),
+			("stock balance in the stores", {"stock_level"} if erp.available() else set(), {"propose_action"}),
+			("who changed the status of this lead", {"record_history"}, set()),
+			("how was santhosh's performance this month", {"person_activity"}, set()),
+			("create a lead for ravi", {"propose_action"}, set())):
+		names = {tool["name"] for tool in choose.offered(question, [], None)}
+		_add(results, "batch1", f"tools for: {question}", wanted <= names and not unwanted & names, sorted(wanted), sorted(names))
+	if user:
+		frappe.set_user(user)
+		if not frappe.has_permission("Stock Ledger Entry", "read"):
+			_add(results, "batch1", "stock_level refuses a user without stock access", "error" in erp.stock_level({}), "error", "")
+		hidden = next((name for name in ("Customer", "Supplier") if not frappe.has_permission(name, "read")), None)
+		if hidden:
+			_add(results, "batch1", f"party_summary refuses unreadable {hidden}", "error" in erp.party_summary({"party": "a", "party_type": hidden}), "error", "")
+		frappe.set_user("Administrator")
+
+
 def run_all():
 	results = []
+	_batch_one_checks(results, _restricted())
 	_new_tool_checks(results, _restricted())
 	_independence(results)
 	_rule_checks(results)

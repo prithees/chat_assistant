@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, getdate, nowdate
 
-from nova.assistant import actions, catalog, extensions, figures, guard, knowledge, people, quality, records, reports, sql
+from nova.assistant import actions, catalog, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql
 
 LIMIT = 20
 FIT = 24000
@@ -17,7 +17,8 @@ KEEPS_TABLE = {"calculate", "open_view", "print_link", "ask_user"}
 STEPS = {"find_tables": "Finding the right data", "run_sql": "Reading records", "run_report": "Running the report", "get_record": "Reading the record", "list_records": "Reading records",
 	"aggregate": "Adding up the figures", "search_text": "Searching notes and comments", "search_docs": "Searching company documents", "propose_action": "Preparing the change", "ask_user": "Checking with you",
 	"calculate": "Working out the figures", "compare_periods": "Comparing periods", "record_history": "Reading the change history", "linked_records": "Finding linked records",
-	"my_day": "Gathering your day", "why_no_access": "Checking permissions", "find_duplicates": "Looking for duplicates", "missing_data": "Looking for empty fields", "open_view": "Preparing a link", "print_link": "Preparing the PDF", "match_name": "Looking for similar names"}
+	"my_day": "Gathering your day", "why_no_access": "Checking permissions", "find_duplicates": "Looking for duplicates", "missing_data": "Looking for empty fields", "open_view": "Preparing a link", "print_link": "Preparing the PDF", "match_name": "Looking for similar names", "stock_level": "Reading the stock ledger", "party_summary": "Reading the account",
+	"person_activity": "Gathering their activity", "navigate": "Finding the page"}
 PERIOD = {"type": "string", "enum": ["today", "yesterday", "tomorrow", "week", "month", "last_30_days"]}
 COUNT_WORDS = ("count|how|many|number|of|no|total|the|a|an|are|is|there|do|we|have|in|all|records?|created|added|made|new|today|yesterday|tomorrow|"
 	"this|last|week|month|30|days|so|far|please|pls|me|tell|show|give|what|whats|the")
@@ -344,13 +345,23 @@ TOOLS += [
 			"values": {"type": "object"}, "report": {"type": "string"}, "report_filters": {"type": "object"}, "label": {"type": "string"}}, "required": ["kind"]}},
 	{"name": "match_name", "description": "Find records whose name is spelt like the given text, across all named records or the given doctypes. Use when a name matches nothing.",
 		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "doctypes": {"type": "array", "items": {"type": "string"}}}, "required": ["text"]}},
+	{"name": "stock_level", "description": "Stock on hand from the stock ledger as of a date: by item, warehouse, item group or item and warehouse, with quantity per unit and value. Give item and warehouse words to narrow it.",
+		"input_schema": {"type": "object", "properties": {"item": {"type": "string"}, "warehouse": {"type": "string"}, "as_of": {"type": "string"}, "company": {"type": "string"},
+			"group_by": {"type": "string", "enum": ["item_warehouse", "item", "warehouse", "item_group"]}, "show": SHOW}}},
+	{"name": "party_summary", "description": "One customer or supplier: ledger balance, unpaid and overdue invoices, open orders, payments and advances.",
+		"input_schema": {"type": "object", "properties": {"party": {"type": "string"}, "party_type": {"type": "string", "enum": ["Customer", "Supplier"]}, "company": {"type": "string"}}, "required": ["party"]}},
+	{"name": "person_activity", "description": "What one person did in a period: records they created and changed, tasks assigned and closed, records linked to them as an employee, attendance.",
+		"input_schema": {"type": "object", "properties": {"person": {"type": "string"}, "period": PERIOD, "from_date": {"type": "string"}, "to_date": {"type": "string"}}, "required": ["person"]}},
+	{"name": "navigate", "description": "Open a settings page, list, report, page or workspace by its name, for example Selling Settings or Stock Balance.",
+		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "label": {"type": "string"}}, "required": ["text"]}},
 	{"name": "print_link", "description": "Show the user a button to download a record as PDF.",
 		"input_schema": {"type": "object", "properties": {"doctype": {"type": "string"}, "name": {"type": "string"}, "print_format": {"type": "string"}, "label": {"type": "string"}}, "required": ["doctype", "name"]}},
 ]
 RUN = {"find_tables": tool_find, "run_sql": tool_sql, "run_report": tool_report, "get_record": tool_get, "list_records": tool_list, "aggregate": tool_aggregate,
 	"search_text": knowledge.search_text, "search_docs": knowledge.search_docs, "ask_user": tool_ask, "propose_action": actions.propose,
 	"calculate": figures.calculate, "compare_periods": figures.compare_periods, "record_history": records.record_history, "linked_records": records.linked_records, "my_day": people.my_day,
-	"why_no_access": people.why_no_access, "find_duplicates": quality.find_duplicates, "missing_data": quality.missing_data, "open_view": records.open_view, "print_link": records.print_link, "match_name": records.match_name}
+	"why_no_access": people.why_no_access, "find_duplicates": quality.find_duplicates, "missing_data": quality.missing_data, "open_view": records.open_view, "print_link": records.print_link, "match_name": records.match_name,
+	"stock_level": erp.stock_level, "party_summary": erp.party_summary, "person_activity": people.person_activity, "navigate": records.navigate}
 
 
 def schema(name):

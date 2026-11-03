@@ -111,7 +111,28 @@ def _no_access():
 	return None
 
 
-CASES = [_enabled_users, _my_todos, _leads_this_month, _leads_by_status, _lead_change, _leads_without_mobile, _invoice_value, _quotation_total, _stock_total, _linked_invoices, _last_change, _no_access]
+def _customer_owes():
+	from nova.assistant import erp
+	if not erp.available() or not _has("Sales Invoice"):
+		return None
+	row = frappe.db.sql("SELECT si.customer, c.customer_name, SUM(si.outstanding_amount) FROM `tabSales Invoice` si JOIN `tabCustomer` c ON c.name = si.customer WHERE si.docstatus = 1 AND si.outstanding_amount > 0 GROUP BY si.customer ORDER BY SUM(si.outstanding_amount) DESC LIMIT 1")
+	if not row:
+		return None
+	return {"question": f"How much does {row[0][1]} owe us in unpaid invoices?", "expect": [{"value": flt(row[0][2], 2), "tolerance": 1}]}
+
+
+def _item_stock():
+	from nova.assistant import erp
+	if not erp.available() or not _has("Stock Ledger Entry"):
+		return None
+	row = frappe.db.sql("SELECT sle.item_code, i.item_name, sle.warehouse, SUM(sle.actual_qty) FROM `tabStock Ledger Entry` sle JOIN `tabItem` i ON i.name = sle.item_code WHERE sle.is_cancelled = 0 AND sle.posting_date <= CURDATE() "
+		"GROUP BY sle.item_code, sle.warehouse HAVING SUM(sle.actual_qty) > 0 ORDER BY SUM(sle.actual_qty) DESC LIMIT 1")
+	if not row:
+		return None
+	return {"question": f"How many {row[0][1]} are in stock in {row[0][2]}?", "expect": [{"value": flt(row[0][3], 3), "tolerance": 0.01}]}
+
+
+CASES = [_enabled_users, _my_todos, _leads_this_month, _leads_by_status, _lead_change, _leads_without_mobile, _invoice_value, _quotation_total, _stock_total, _linked_invoices, _last_change, _no_access, _customer_owes, _item_stock]
 
 
 def cases():
