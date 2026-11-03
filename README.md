@@ -50,6 +50,14 @@ System Managers can add tools in **AI Tool** without code. Each tool has:
 
 Use **Try** on the form to run it before switching it on. The AI uses a company tool before its own lookups when the question matches it.
 
+## Memory
+
+After every answer drawn from the data, NOVA saves the question and the lookups that produced it in **AI Memory** (the current user's id is stored as `{user}`). For a new question that reads alike, the remembered lookups are shown to the AI as the approach to reuse, with dates and names worked out again for the new question. A user is only reminded of lookups on data they may read.
+
+- Thumbs up marks a memory **Approved**: it is preferred and never overwritten.
+- Thumbs down marks it **Rejected**: it is never used, and that question is not learned again.
+- System Managers can review, edit or reject memories in the AI Memory list.
+
 ## Answer tests
 
 `bench --site <site> execute nova.assistant.evals.run` asks real questions through the AI and compares the figures with the database. It uses AI credits. Apps can add questions through a `nova_evals` hook returning `[{"question": ..., "expect": [numbers]}]` or `"words": [regex]`.

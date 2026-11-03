@@ -412,6 +412,8 @@ def run(name, args):
 		frappe.local.message_log = []
 		return {"error": str(getattr(error, "message", None) or error)[:600]}
 	frappe.local.nova_evidence = (getattr(frappe.local, "nova_evidence", None) or []) + [frappe.as_json(result, indent=None)]
+	worked = isinstance(result, dict) and not result.get("error") and not result.get("hint") and result.get("row_count") != 0
+	frappe.local.nova_steps = (getattr(frappe.local, "nova_steps", None) or []) + [{"tool": name, "args": args, "ok": worked}]
 	return result
 
 

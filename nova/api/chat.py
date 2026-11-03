@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_fullname, now_datetime
 
-from nova.assistant import actions, agent, extensions, guard, provider, reports, sql, tools
+from nova.assistant import actions, agent, extensions, guard, memory, provider, reports, sql, tools
 
 STARTERS = ["What is assigned to me?", "How many users are enabled?", "Reports per module", "Orders this month"]
 GREETING = re.compile(r"^\s*(hi|hii+|hello|hey|good (morning|afternoon|evening)|vanakkam|namaste)\b[\s!.]*$", re.I)
@@ -121,6 +121,12 @@ def _reply(text, answer, source, started, outcome="answered"):
 		log = doc.name
 	except Exception:
 		frappe.log_error(title="NOVA log", message=frappe.get_traceback())
+	if log and outcome == "answered" and source in ("ai", "sql"):
+		try:
+			memory.used(getattr(frappe.local, "nova_recalled", None) or [])
+			memory.learn(text, _me(), log)
+		except Exception:
+			frappe.log_error(title="NOVA memory", message=frappe.get_traceback())
 	agent.remember()
 	if action and log:
 		frappe.cache.set_value("nova:action_log:" + action["id"], log, expires_in_sec=actions.LIFE)
@@ -129,7 +135,7 @@ def _reply(text, answer, source, started, outcome="answered"):
 
 
 def _reset():
-	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows", "nova_custom_tools"):
+	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows", "nova_custom_tools", "nova_steps", "nova_recalled"):
 		setattr(frappe.local, name, None)
 
 
@@ -289,6 +295,7 @@ def rate(name, rating):
 	if not row or row.user != frappe.session.user:
 		frappe.throw(_("You can only rate your own questions."), frappe.PermissionError)
 	frappe.db.set_value("AI Question", name, "rating", rating, update_modified=False)
+	memory.rate(name, rating)
 	return {"rating": rating}
 
 

@@ -4,7 +4,7 @@ import re
 import frappe
 from frappe.utils import flt, formatdate, getdate, nowdate
 
-from nova.assistant import choose, provider, reports, sql, tools
+from nova.assistant import choose, memory, provider, reports, sql, tools
 
 MEMO = "nova:memo:"
 MEMO_LIFE = 1800
@@ -86,7 +86,7 @@ def system(text, me, rows, context, offered=None):
 			"instead of find_tables, run_sql, run_report or any other tool:\n" + "\n".join(f"  - {tool['name']}: {tool['description']}" for tool in own) + "\n" + guide)
 	if official and "run_report" in have:
 		guide += f"\n- Official accounting figures (receivable, payable, ledger, balances, profit, trial balance) for the whole company: run_report, not your own query. These reports exist: {', '.join(official)}."
-	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{_page(context)}{_memo(rows)}\n\n"
+	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{_page(context)}{_memo(rows)}{memory.prompt(memory.recall(text, me), me)}\n\n"
 		"Work with the tools until you can answer. Use as many as the question needs:\n" + guide + "\n"
 		"- Only the last lookup is shown to the user as a table or chart. Lookups made only to find something (which record, which name) are not what the user asked for.\n\n"
 		"Query rules:\n" + sql.notes() + ("\n\nExample queries:\n" + examples if examples else "") + "\n\n"
@@ -147,5 +147,7 @@ def answer(text, rows, me, context):
 	frappe.local.nova_text = text
 	frappe.local.nova_said = " ".join([text] + [row["text"] for row in rows if row.get("role") == "user"])
 	offered = choose.offered(text, rows, context)
+	wanted = memory.tools_in(memory.recall(text, me)) - {tool["name"] for tool in offered}
+	offered += [tool for tool in tools.TOOLS if tool["name"] in wanted]
 	frappe.local.nova_offered = [tool["name"] for tool in offered]
 	return polish(provider.converse(system(text, me, rows, context, offered), text, rows, offered, tools.run, review=review_for(text)))
