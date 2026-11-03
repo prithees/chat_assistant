@@ -262,6 +262,7 @@ def tool_sql(args):
 	except sql.Refused as error:
 		return {"error": str(error)}
 	frappe.local.nova_queries = (getattr(frappe.local, "nova_queries", None) or []) + [query]
+	frappe.local.nova_last_rows = len(rows)
 	cut = bool(getattr(frappe.local, "nova_sql_truncated", False))
 	single = used[0] if len(used) == 1 and not sql.specs()[used[0]].get("parent") and rows and "name" in rows[0] else None
 	result = {"row_count": len(rows), "more_exist": cut, "rows": rows[:sql.SHOWN_ROWS]}
@@ -353,7 +354,7 @@ TOOLS += [
 	{"name": "person_activity", "description": "What one person did in a period: records they created and changed, tasks assigned and closed, records linked to them as an employee, attendance.",
 		"input_schema": {"type": "object", "properties": {"person": {"type": "string"}, "period": PERIOD, "from_date": {"type": "string"}, "to_date": {"type": "string"}}, "required": ["person"]}},
 	{"name": "navigate", "description": "Open a settings page, list, report, page or workspace by its name, for example Selling Settings or Stock Balance.",
-		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "label": {"type": "string"}}, "required": ["text"]}},
+		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "label": {"type": "string"}, "exact": {"type": "boolean"}}, "required": ["text"]}},
 	{"name": "print_link", "description": "Show the user a button to download a record as PDF.",
 		"input_schema": {"type": "object", "properties": {"doctype": {"type": "string"}, "name": {"type": "string"}, "print_format": {"type": "string"}, "label": {"type": "string"}}, "required": ["doctype", "name"]}},
 ]

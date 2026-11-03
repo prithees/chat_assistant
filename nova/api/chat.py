@@ -13,6 +13,7 @@ STARTERS = ["What is assigned to me?", "How many users are enabled?", "Reports p
 GREETING = re.compile(r"^\s*(hi|hii+|hello|hey|good (morning|afternoon|evening)|vanakkam|namaste)\b[\s!.]*$", re.I)
 THANKS = re.compile(r"^\s*(thanks|thank you|thx|ok|okay|great|cool|super)\b[\s!.]*$", re.I)
 WHO = re.compile(r"\b(who|what) are you\b|\byour name\b", re.I)
+OPEN = re.compile(r"^\s*(please\s+)?(open|go to|take me to)\s+(?P<target>[^?]+?)[\s.!]*$", re.I)
 JOB = "nova:job:"
 JOB_LIFE = 900
 EXPORT_LIMIT = 5000
@@ -51,7 +52,20 @@ def _quick(text, me):
 		return _("Happy to help.")
 	if WHO.search(text):
 		return _help()
-	return extensions.rules(text, me) or tools.instant(text)
+	return extensions.rules(text, me) or _open(text) or tools.instant(text)
+
+
+def _open(text):
+	match = OPEN.match(text)
+	if not match:
+		return None
+	from nova.assistant import records
+	frappe.local.nova_text = text
+	result = records.navigate({"text": match.group("target"), "exact": True})
+	if result.get("error") or not getattr(frappe.local, "nova_links", None):
+		frappe.local.nova_links = None
+		return None
+	return _("Opening {0}.").format(_(result["opened"]))
 
 
 def _fallback(text):
@@ -100,7 +114,7 @@ def _reply(text, answer, source, started, outcome="answered"):
 	try:
 		doc = frappe.get_doc({"doctype": "AI Question", "asked_on": now_datetime(), "user": frappe.session.user, "question": text, "answer": answer[:5000],
 			"source": {"ai": "AI", "sql": "SQL"}.get(source, "Rules"), "model": (usage.get("model") or "")[:140],
-			"tools": ", ".join(used)[:500], "sql": "\n\n".join(queries) or None, "row_count": table["total"] if table else None, "result_query": frappe.as_json(query, indent=None) if query else None,
+			"tools": ", ".join(used)[:500], "sql": "\n\n".join(queries) or None, "row_count": table["total"] if table else getattr(frappe.local, "nova_last_rows", None), "result_query": frappe.as_json(query, indent=None) if query else None,
 			"duration_ms": int((time.time() - started) * 1000), "outcome": outcome,
 			"tokens_in": usage.get("input") or 0, "tokens_out": usage.get("output") or 0, "cost": _cost(usage)})
 		doc.insert(ignore_permissions=True)
@@ -115,7 +129,7 @@ def _reply(text, answer, source, started, outcome="answered"):
 
 
 def _reset():
-	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text"):
+	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows"):
 		setattr(frappe.local, name, None)
 
 

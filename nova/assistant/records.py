@@ -392,6 +392,8 @@ def navigate(args):
 	if not scored:
 		return {"error": _("Nothing to open matches {0}.").format(cstr(args.get("text")))}
 	best = scored[0]
+	if args.get("exact") and _plain(best[1]) != wanted:
+		return {"error": _("No exact match.")}
 	close = [row for row in scored[1:4] if best[0] - row[0] < 0.05 and row[1] != best[1]]
 	if close:
 		return {"error": _("Several match. Ask which one."), "matches": [{"label": row[1], "kind": row[3]} for row in [best] + close]}

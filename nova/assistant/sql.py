@@ -26,6 +26,7 @@ BLOCK_BARE = {"CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "CURRENT_ROLE", "IN
 NOTES = """- MariaDB. Use only the tables and columns listed. Wrap every table name in backticks, for example `Sales Order`.
 - One SELECT statement only (WITH is allowed). No comments, no semicolons, no variables.
 - docstatus: 0 draft, 1 submitted, 2 cancelled. Leave out cancelled rows (docstatus = 2) unless asked. Only tables marked (submittable) use docstatus; every other table keeps docstatus = 0, so never filter those on docstatus.
+- Money still due (outstanding_amount, unpaid, overdue, pending payment) counts only submitted documents (docstatus = 1); a draft is not due yet.
 - Child tables join to their parent on child.parent = parent.name. Child rows cannot be opened on their own: select the parent id (child.parent) as the id to link to, with the parent's doctype.
 - Columns marked name->Doctype hold that doctype's id; join on it to read the other table.
 - A record's id is its name column. "Records" listed for a table are its ids; use them to tell which table a word like a team, group or type name belongs to.

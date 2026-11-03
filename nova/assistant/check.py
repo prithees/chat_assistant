@@ -347,6 +347,14 @@ def _batch_one_checks(results, user):
 		records.navigate({"text": "stock balance report"})
 		_add(results, "batch1", "navigate opens a report", (frappe.local.nova_links or [{}])[0].get("route") == ["query-report", "Stock Balance"], "query-report", frappe.local.nova_links)
 	frappe.local.nova_links = None
+	frappe.local.nova_links = None
+	me = chat._me()
+	opened = chat._quick("open sales invoice", me) if "Sales Invoice" in catalog.parents() else "skip"
+	_add(results, "batch1", "open <doctype> opens its list without the AI", opened == "skip" or (opened and (frappe.local.nova_links or [{}])[0].get("route") == ["List", "Sales Invoice"]), "List", frappe.local.nova_links)
+	frappe.local.nova_links = None
+	_add(results, "batch1", "open with more words goes to the AI", not chat._quick("open invoices of grant plastics", me), None, frappe.local.nova_links)
+	frappe.local.nova_links = None
+	frappe.local.nova_text = None
 	for question, wanted, unwanted in (("how many users are enabled", set(), {"propose_action", "stock_level", "person_activity"}),
 			("stock balance in the stores", {"stock_level"} if erp.available() else set(), {"propose_action"}),
 			("who changed the status of this lead", {"record_history"}, set()),
