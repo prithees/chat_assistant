@@ -289,6 +289,16 @@ def _candidates(asked):
 	return sorted(names, key=lambda name: (name not in MASTERS, name not in own, name))[:MAX_TYPES]
 
 
+def _name_fields(doctype, asked):
+	named = _named(doctype)
+	fields = [named] if named else []
+	if asked:
+		allowed = guard.allowed_fields(doctype)
+		fields += [df.fieldname for df in frappe.get_meta(doctype).fields
+			if df.fieldtype in ("Data", "Read Only") and df.fieldname.endswith("_name") and df.fieldname != named and df.fieldname in allowed][:3]
+	return fields
+
+
 def match_name(args):
 	from nova.assistant import tools
 	text = cstr(args.get("text"))
@@ -305,33 +315,33 @@ def match_name(args):
 		if time.time() > stop:
 			partial = True
 			break
-		field = None if tools._allowed(doctype) else _named(doctype)
-		if not field:
+		if tools._allowed(doctype):
 			continue
-		narrow = None
-		if frappe.db.estimate_count(doctype) > MATCH_ROWS:
+		big = frappe.db.estimate_count(doctype) > MATCH_ROWS
+		if big:
 			large += 1
 			if not pieces or large > MAX_LARGE:
 				partial = partial or bool(pieces)
 				continue
-			narrow = [[doctype, field, "like", f"%{piece}%"] for piece in pieces]
-		rows = frappe.get_list(doctype, fields=list(dict.fromkeys(["name", field])), filters=extensions.table_filters(doctype, frappe.session.user), or_filters=narrow,
-			limit_page_length=MATCH_ROWS, as_list=True)
-		for row in rows:
-			title = cstr(row[-1])
-			plain = _plain(title)
-			if not plain:
-				continue
-			score = SequenceMatcher(None, wanted, plain).ratio()
-			if wanted in plain and len(wanted) >= 3:
-				score = max(score, 0.75)
-			if score < MATCH_FLOOR:
-				continue
-			entry = found.setdefault(plain, {"title": title, "similarity": round(score, 2), "records": []})
-			if len(entry["records"]) < 4:
-				entry["records"].append({"doctype": doctype, "name": row[0]})
+		for field in _name_fields(doctype, asked):
+			narrow = [[doctype, field, "like", f"%{piece}%"] for piece in pieces] if big else None
+			rows = frappe.get_list(doctype, fields=list(dict.fromkeys(["name", field])), filters=extensions.table_filters(doctype, frappe.session.user), or_filters=narrow,
+				limit_page_length=MATCH_ROWS, as_list=True)
+			for row in rows:
+				title = cstr(row[-1])
+				plain = _plain(title)
+				if not plain:
+					continue
+				score = SequenceMatcher(None, wanted, plain).ratio()
+				if wanted in plain and len(wanted) >= 3:
+					score = max(score, 0.75)
+				if score < MATCH_FLOOR:
+					continue
+				entry = found.setdefault(plain, {"title": title, "similarity": round(score, 2), "records": []})
+				if len(entry["records"]) < 4:
+					entry["records"].append({"doctype": doctype, "name": row[0], "field": field})
 	ranked = sorted(found.values(), key=lambda entry: -entry["similarity"])[:MATCHES]
-	return {"matches": ranked, "partial": partial, "note": "similarity 1 is exact; below 0.8 is only a guess, so say which name you used."}
+	return {"matches": ranked, "partial": partial, "note": "similarity 1 is exact; below 0.8 is only a guess, so say which name you used. field says which column holds the name."}
 
 
 def _workspaces():

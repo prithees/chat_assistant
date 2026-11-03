@@ -254,6 +254,23 @@ def _present(rows, query, show, doctype=None, labels=None):
 	return {"shown_as_table": True, "totals_of_all_rows": totals, "note": "All rows are on screen already, so only a sample is here. Do not list them. Use totals_of_all_rows for totals where adding up makes sense; never add quantities kept in different units."}
 
 
+PEOPLE = {"Customer", "Lead", "Supplier", "Contact", "Employee", "User", "Sales Person"}
+
+
+def _name_columns(table, user):
+	if sql.specs().get(table, {}).get("parent"):
+		return []
+	meta = frappe.get_meta(table)
+	readable = set(sql._columns(table, user))
+	out = []
+	for df in meta.fields:
+		if df.fieldname not in readable or df.fieldtype not in ("Data", "Link", "Read Only", "Dynamic Link"):
+			continue
+		if df.fieldname.endswith("_name") or (df.fieldtype == "Link" and df.options in PEOPLE):
+			out.append(df.fieldname)
+	return out
+
+
 def tool_sql(args):
 	user = frappe.session.user
 	query = args.get("sql")
@@ -267,7 +284,8 @@ def tool_sql(args):
 	single = used[0] if len(used) == 1 and not sql.specs()[used[0]].get("parent") and rows and "name" in rows[0] else None
 	result = {"row_count": len(rows), "more_exist": cut, "rows": rows[:sql.SHOWN_ROWS]}
 	if not rows or all(value in (None, 0, 0.0, "") for row in rows[:1] for value in row.values()):
-		result["hint"] = ("This found nothing. Check names against the Records lists and real stored values, match each word separately with LIKE, and try again. "
+		holders = [f"`{table}`.{column}" for table in used for column in _name_columns(table, user)]
+		result["hint"] = ((f"Names may be stored in any of these columns, so search each of them: {', '.join(holders[:12])}. " if holders else "") + "This found nothing. Check names against the Records lists and real stored values, match each word separately with LIKE, and try again. "
 			"If a name still finds nothing, call match_name to find near spellings before saying nothing matched.")
 	result.update(_present(rows, {"type": "sql", "sql": query}, args.get("show"), single))
 	if result.get("shown_as_table"):
