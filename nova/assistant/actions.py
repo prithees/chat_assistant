@@ -37,7 +37,7 @@ def _clean(meta, values, table_ok=True):
 	for key, value in (values or {}).items():
 		df = meta.get_field(key)
 		if not df or df.fieldtype in LAYOUT or df.read_only:
-			return None, {"error": _("{0} cannot be set here.").format(key)}
+			return None, {"error": _("{0} cannot be set here.").format(key), "fields_you_can_set": {row.fieldname: row.label for row in meta.fields if row.fieldtype not in LAYOUT and not row.read_only and not row.hidden and row.label}}
 		if df.fieldtype in ("Table", "Table MultiSelect"):
 			if not table_ok or not isinstance(value, list):
 				return None, {"error": _("{0} cannot be set here.").format(df.label)}

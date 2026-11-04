@@ -25,10 +25,21 @@ GROUPS = (
 ERP_ONLY = {"stock_level", "party_summary", "account_balance"}
 
 
+ACTING = re.compile(r"\b(confirm|card|created|updated|prepared|required|lead source|missing)\b|\[\[", re.I)
+
+
+def _acting(rows):
+	said = [row["text"] for row in rows if row.get("role") == "user"][-4:]
+	replies = [row["text"] for row in rows if row.get("role") == "assistant"][-2:]
+	return any(re.search(GROUPS[2][1], text.lower()) for text in said) and any(ACTING.search(text or "") for text in replies)
+
+
 def offered(text, rows, context):
 	recent = [row["text"] for row in rows if row.get("role") == "user"][-2:]
 	low = " ".join([text] + recent).lower()
 	names = set(CORE)
+	if _acting(rows):
+		names.add("propose_action")
 	for group, pattern in GROUPS:
 		if re.search(pattern, low):
 			names.update(group)

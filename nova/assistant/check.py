@@ -686,6 +686,14 @@ def _jarvis_checks(results, user):
 	_add(results, "jarvis", "a refused confirm says why in the chat", failed.get("failed") and "Remove blocked." in failed["answer"] and not frappe.local.message_log, "reason", failed)
 	frappe.delete_doc("AI Validation", rule.name, ignore_permissions=True, force=True)
 	validations.clear()
+	chat_rows = [{"role": "user", "text": "create a todo call ravi"}, {"role": "assistant", "text": "Created [[ToDo/abc|abc]]."}]
+	_add(results, "jarvis", "a follow-up in a create chat still offers propose_action", "propose_action" in {row["name"] for row in choose.offered("it is urgent", chat_rows, None)}, True, "")
+	_add(results, "jarvis", "a plain question does not offer propose_action", "propose_action" not in {row["name"] for row in choose.offered("sales this month", [], None)}, True, "")
+	frappe.local.nova_action, frappe.local.nova_options, frappe.local.nova_offered = None, None, ["propose_action"]
+	_add(results, "jarvis", "a reply claiming a card that was never made is caught", agent._claims_card("Please confirm the update on the card.") and not agent._claims_card("3 orders are Confirmed."), True, "")
+	frappe.local.nova_offered = None
+	wrong = actions.propose({"action": "update", "doctype": "ToDo", "name": frappe.get_all("ToDo", pluck="name", limit_page_length=1)[0] if frappe.db.count("ToDo") else "x", "values": {"designation": "x"}})
+	_add(results, "jarvis", "a wrong field name lists the fields that can be set", "description" in (wrong.get("fields_you_can_set") or {}) or "No ToDo" in cstr(wrong.get("error")), True, wrong.get("error"))
 	page = schedules.html("**12** leads\n- [[Lead/LEAD-1|Ravi]]\n- second", {"columns": ["name"], "rows": [{"name": "<b>x</b>"}], "total": 1})
 	_add(results, "jarvis", "notification text keeps links and escapes values", '<a href="/app/lead/LEAD-1">Ravi</a>' in page and "<b>12</b>" in page and "&lt;b&gt;x" in page, True, page)
 	if erp.available():

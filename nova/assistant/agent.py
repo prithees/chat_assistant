@@ -2,6 +2,7 @@ import math
 import re
 
 import frappe
+from frappe import _
 from frappe.utils import flt, formatdate, getdate, nowdate
 
 from nova.assistant import choose, memory, notes, provider, reports, sql, tools
@@ -111,8 +112,19 @@ def _numbers(text):
 	return {flt(found) for found in ANY_NUMBER.findall(text)}
 
 
+CARD_CLAIM = re.compile(r"\b(please confirm|confirm (the|this|it|on|below|to)|(the|a|confirm|confirmation|prompt|action) card)\b", re.I)
+
+
+def _claims_card(answer):
+	return (bool(CARD_CLAIM.search(answer or "")) and not getattr(frappe.local, "nova_action", None) and getattr(frappe.local, "nova_options", None) is None
+		and "propose_action" in (getattr(frappe.local, "nova_offered", None) or []))
+
+
 def review_for(text):
 	def review(answer):
+		if _claims_card(answer):
+			return ("Your answer talks about a confirm card, but no card was made: nothing is shown to the user. Call propose_action now. For a record that already exists "
+				"(one this chat created or named), use action update with its id and only the new values. If something is missing, ask with ask_user.")
 		evidence = getattr(frappe.local, "nova_evidence", None) or []
 		if not evidence or not answer:
 			return None
@@ -168,4 +180,7 @@ def answer(text, rows, me, context):
 	wanted = memory.tools_in(memory.recall(text, me)) - {tool["name"] for tool in offered}
 	offered += [tool for tool in tools.TOOLS if tool["name"] in wanted]
 	frappe.local.nova_offered = [tool["name"] for tool in offered]
-	return polish(provider.converse(system(text, me, rows, context, offered), text, rows, offered, tools.run, review=review_for(text)))
+	reply = polish(provider.converse(system(text, me, rows, context, offered), text, rows, offered, tools.run, review=review_for(text)))
+	if _claims_card(reply):
+		return _("I could not prepare that change. Say the record and what to change, for example: set the job title of Jaya's lead to Software Engineer.")
+	return reply
