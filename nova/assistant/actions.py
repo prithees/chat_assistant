@@ -76,6 +76,9 @@ def _card(store):
 			if store["action"] == "update":
 				row["old"] = cstr(store["old"].get(field))
 			rows.append(row)
+	if store["action"] == "add_field":
+		field = store["field"]
+		rows = [{"label": _("Label"), "value": field["label"]}, {"label": _("Type"), "value": _(field["fieldtype"])}] + ([{"label": _("Options"), "value": field["options"].replace("\n", ", ")}] if field.get("options") else []) + [{"label": _("After"), "value": _(store["after_label"])}]
 	if store["action"] == "workflow":
 		rows = [{"label": _("Action"), "value": _(store["workflow_action"])}, {"label": _("State"), "value": _(store["next_state"]), "old": _(store["state"])}]
 	if store["action"] == "assign":
@@ -85,8 +88,25 @@ def _card(store):
 		when = {"Daily": _("Every day"), "Weekly": _("Every {0}").format(_(values.get("weekday") or "")), "Monthly": _("Day {0} of every month").format(values.get("day_of_month"))}[values["frequency"]]
 		rows = [{"label": _("Question"), "value": values["question"]}, {"label": _("When"), "value": f"{when}, {cstr(values['at_time'])[:5]}"}] + ([{"label": _("First"), "value": format_datetime(store["first"], "d MMM, h:mm a")}] if store.get("first") else [])
 	title = {"create": _("Create {0}").format(_(store["doctype"])), "update": _("Update {0} {1}").format(_(store["doctype"]), store["name"]), "comment": _("Comment on {0} {1}").format(_(store["doctype"]), store["name"]),
-		"workflow": _("{0} {1} {2}").format(_(store.get("workflow_action") or ""), _(store["doctype"]), store["name"]), "assign": _("Assign {0} {1}").format(_(store["doctype"]), store["name"]), "schedule": _("Schedule a question")}[store["action"]]
+		"workflow": _("{0} {1} {2}").format(_(store.get("workflow_action") or ""), _(store["doctype"]), store["name"]), "assign": _("Assign {0} {1}").format(_(store["doctype"]), store["name"]), "schedule": _("Schedule a question"), "add_field": _("Add a field to {0}").format(_(store["doctype"]))}[store["action"]]
 	return {"id": store["id"], "title": title, "rows": rows, "state": "open"}
+
+
+CONTACT = re.compile(r"e_?mail|mobile|phone|cell", re.I)
+
+
+def _same(meta, doctype, values):
+	title = meta.title_field or "name"
+	for field, value in values.items():
+		df = meta.get_field(field)
+		if not isinstance(value, str) or len(value.strip()) < 5 or not df or df.fieldtype in ("Table", "Table MultiSelect"):
+			continue
+		if df.options in ("Email", "Phone") or CONTACT.search(field):
+			found = frappe.get_all(doctype, filters={field: value.strip()}, fields=["name", title], limit_page_length=3)
+			if found:
+				return {"error": _("A {0} with this {1} already exists: {2}.").format(doctype, df.label, ", ".join(f"{row.name} ({row.get(title)})" for row in found)),
+					"existing": [row.name for row in found], "next": "If the user means that record, use action update with its id and only the new values. Create a new one only if the user clearly asks for another record; then call again with new_anyway true."}
+	return None
 
 
 def _rules_say(doctype, values, name=None):
@@ -133,6 +153,8 @@ def _missing(meta, values):
 
 def propose(args):
 	action, doctype = args.get("action"), args.get("doctype")
+	if action == "add_field":
+		return _add_field(args)
 	problem = _writable(doctype)
 	if problem:
 		return {"error": problem}
@@ -141,6 +163,9 @@ def propose(args):
 		if not frappe.has_permission(doctype, "create"):
 			return {"error": _("You cannot create {0} records.").format(doctype)}
 		values, problem = _clean(meta, args.get("values"))
+		if problem:
+			return problem
+		problem = None if args.get("new_anyway") else _same(meta, doctype, values)
 		if problem:
 			return problem
 		missing = _missing(meta, values)
@@ -165,7 +190,7 @@ def propose(args):
 	if action == "assign":
 		return _assign(doctype, name, args)
 	if action != "update":
-		return {"error": _("Action must be create, update, comment, workflow or assign.")}
+		return {"error": _("Action must be create, update, comment, workflow, assign or add_field.")}
 	if not frappe.has_permission(doctype, "write", doc=name):
 		return {"error": _("You cannot change {0} {1}.").format(doctype, name)}
 	doc = frappe.get_doc(doctype, name)
@@ -235,6 +260,48 @@ def _assign(doctype, name, args):
 	return keep({"action": "assign", "doctype": doctype, "name": name, "assign_to": user, "full_name": frappe.utils.get_fullname(user), "comment": comment, "date": day})
 
 
+FIELD_TYPES = ("Data", "Small Text", "Text", "Int", "Float", "Currency", "Percent", "Date", "Datetime", "Time", "Check", "Select", "Link", "Phone", "Attach", "Attach Image")
+
+
+def _add_field(args):
+	from frappe.model import core_doctypes_list
+	doctype = args.get("doctype")
+	if not frappe.has_permission("Custom Field", "create"):
+		return {"error": _("You cannot add fields. Ask a System Manager.")}
+	if not doctype or not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
+		return {"error": _("{0} is not a document type on this site.").format(doctype)}
+	meta = frappe.get_meta(doctype)
+	if doctype in core_doctypes_list or meta.is_virtual or meta.module in BLOCKED_MODULES or meta.istable and meta.module in BLOCKED_MODULES:
+		return {"error": _("Fields cannot be added to {0} from chat.").format(doctype)}
+	label = re.sub(r"\s+", " ", cstr(args.get("label"))).strip()[:100]
+	if not label:
+		return {"error": _("Give the field's label.")}
+	fieldtype = args.get("fieldtype") or "Data"
+	if fieldtype not in FIELD_TYPES:
+		return {"error": _("Type must be one of: {0}.").format(", ".join(FIELD_TYPES))}
+	fieldname = "custom_" + frappe.scrub(label)[:50]
+	if meta.get_field(fieldname) or any(cstr(df.label).lower() == label.lower() for df in meta.fields):
+		return {"error": _("{0} already has a field called {1}.").format(doctype, label)}
+	options = cstr(args.get("options")).strip()
+	if fieldtype == "Link" and not frappe.db.exists("DocType", options):
+		return {"error": _("A Link field needs the document type it points to, for example Customer.")}
+	if fieldtype == "Select":
+		choices = [part.strip() for part in re.split(r"[,\n]", options) if part.strip()]
+		if not choices:
+			return {"error": _("A Select field needs its choices.")}
+		options = "\n".join(choices)
+	elif fieldtype != "Link":
+		options = ""
+	after = cstr(args.get("insert_after")).strip()
+	shown = [df for df in meta.fields if df.fieldtype not in LAYOUT]
+	place = meta.get_field(after) or next((df for df in shown if cstr(df.label).lower() == after.lower()), None) if after else None
+	if after and not place:
+		return {"error": _("{0} has no field called {1}.").format(doctype, after), "fields": {df.fieldname: df.label for df in shown if df.label}}
+	place = place or (shown[-1] if shown else None)
+	return keep({"action": "add_field", "doctype": doctype, "name": None, "field": {"label": label, "fieldname": fieldname, "fieldtype": fieldtype, "options": options or None,
+		"insert_after": place.fieldname if place else None}, "after_label": cstr(place.label or place.fieldname) if place else ""})
+
+
 def take(ticket):
 	key = KEY + str(ticket or "")
 	store = frappe.cache.get_value(key)
@@ -251,6 +318,10 @@ def carry_out(store):
 	if store["action"] == "schedule":
 		from nova.assistant import schedules
 		return schedules.create(store["values"]), "Scheduled"
+	if store["action"] == "add_field":
+		frappe.get_doc({"doctype": "Custom Field", "dt": doctype, **{key: value for key, value in store["field"].items() if value is not None}}).insert()
+		frappe.clear_cache(doctype=doctype)
+		return store["field"]["label"], "Added field"
 	problem = _writable(doctype)
 	if problem:
 		frappe.throw(problem)

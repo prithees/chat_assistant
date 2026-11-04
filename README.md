@@ -22,7 +22,7 @@ An AI agent picks from these tools and can use several for one question. Every t
 - `search_text`: comments, emails, long notes and file names; inside attached files when a record is named.
 - `search_docs`: the company's own documents, kept in **AI Document**. Attach a file (PDF with real text, Word, Excel, text) or paste the text. Everyone can read them by default; change that in Role Permission Manager.
 - `ask_user`: asks a clarifying question.
-- `propose_action`: shows a confirm card to create or update a record, add a comment, apply a workflow action (Approve, Reject…) or assign a record to someone. Nothing is saved until the user confirms. Submit, cancel and delete are not possible except through a workflow action the record's workflow allows.
+- `propose_action`: shows a confirm card to create or update a record, add a comment, apply a workflow action (Approve, Reject…), assign a record to someone, or add a new field to a form (needs Custom Field permission). Before a card is shown, the site's AI Validation rules and existing records with the same email or mobile are checked. Nothing is saved until the user confirms. Submit, cancel and delete are not possible except through a workflow action the record's workflow allows.
 - `workflow_status`: a record's approval state, since when, what the user can do now and who else can act.
 - `calculate`, `compare_periods`: every worked-out figure and period comparison is computed by the server, not the AI.
 - `record_history`, `linked_records`: who changed what on a record, and what was made from it.

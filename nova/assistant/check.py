@@ -683,6 +683,12 @@ def _jarvis_checks(results, user):
 	frappe.local.nova_action = None
 	actions.keep({"action": "create", "doctype": "ToDo", "name": None, "values": {"description": "blocked task"}})
 	failed = chat.confirm(frappe.local.nova_action["id"])
+	frappe.local.nova_said = "create a todo blocked task again"
+	taken = frappe.db.get_value("Lead", {"email_id": ("like", "%@%")}, "email_id") if frappe.db.table_exists("Lead") else None
+	if taken:
+		frappe.local.nova_said = f"create a lead Twin {taken}"
+		twin = actions.propose({"action": "create", "doctype": "Lead", "values": {"first_name": "Twin", "email_id": taken}})
+		_add(results, "jarvis", "a create card for an existing email points to the existing record", "already exists" in cstr(twin.get("error")) and twin.get("existing"), "existing", twin.get("error"))
 	_add(results, "jarvis", "a refused confirm says why in the chat", failed.get("failed") and "Remove blocked." in failed["answer"] and not frappe.local.message_log, "reason", failed)
 	frappe.delete_doc("AI Validation", rule.name, ignore_permissions=True, force=True)
 	validations.clear()
@@ -694,6 +700,15 @@ def _jarvis_checks(results, user):
 	frappe.local.nova_offered = None
 	wrong = actions.propose({"action": "update", "doctype": "ToDo", "name": frappe.get_all("ToDo", pluck="name", limit_page_length=1)[0] if frappe.db.count("ToDo") else "x", "values": {"designation": "x"}})
 	_add(results, "jarvis", "a wrong field name lists the fields that can be set", "description" in (wrong.get("fields_you_can_set") or {}) or "No ToDo" in cstr(wrong.get("error")), True, wrong.get("error"))
+	frappe.local.nova_action = None
+	field = actions.propose({"action": "add_field", "doctype": "ToDo", "label": "Nova Check Field", "fieldtype": "Select", "options": "A, B"})
+	_add(results, "jarvis", "add_field shows a card without changing the form", field.get("status") == "waiting_for_user" and not frappe.get_meta("ToDo").get_field("custom_nova_check_field"), "card", field)
+	_add(results, "jarvis", "add_field refuses core doctypes and existing labels", "error" in actions.propose({"action": "add_field", "doctype": "User", "label": "X"}) and "error" in actions.propose({"action": "add_field", "doctype": "ToDo", "label": "Description"}), True, "")
+	if user:
+		frappe.set_user(user)
+		denied = actions.propose({"action": "add_field", "doctype": "ToDo", "label": "Y"})
+		frappe.set_user("Administrator")
+		_add(results, "jarvis", "add_field needs Custom Field permission", "error" in denied or frappe.has_permission("Custom Field", "create", user=user), "error", denied)
 	page = schedules.html("**12** leads\n- [[Lead/LEAD-1|Ravi]]\n- second", {"columns": ["name"], "rows": [{"name": "<b>x</b>"}], "total": 1})
 	_add(results, "jarvis", "notification text keeps links and escapes values", '<a href="/app/lead/LEAD-1">Ravi</a>' in page and "<b>12</b>" in page and "&lt;b&gt;x" in page, True, page)
 	if erp.available():

@@ -346,9 +346,10 @@ TOOLS = [
 	{"name": "ask_user", "description": "Ask the user one short question and stop. Give options when the choices are known.",
 		"input_schema": {"type": "object", "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}, "required": ["question"]}},
 	{"name": "propose_action", "description": "Prepare a change for the user to confirm: action create (doctype, values), update (doctype, name, values), comment (doctype, name, comment), workflow (doctype, name, workflow_action such as Approve) "
-		"or assign (doctype, name, assign_to user or full name, optional comment and date). Nothing is saved until the user confirms.",
-		"input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "comment", "workflow", "assign"]}, "doctype": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"},
-			"comment": {"type": "string"}, "workflow_action": {"type": "string"}, "assign_to": {"type": "string"}, "date": {"type": "string"}}, "required": ["action", "doctype"]}},
+		"assign (doctype, name, assign_to user or full name, optional comment and date) or add_field (doctype, label, fieldtype, options for Link or Select, insert_after) to add a new field to a form. Nothing is saved until the user confirms.",
+		"input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "comment", "workflow", "assign", "add_field"]}, "doctype": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"},
+			"comment": {"type": "string"}, "workflow_action": {"type": "string"}, "assign_to": {"type": "string"}, "date": {"type": "string"}, "new_anyway": {"type": "boolean"}, "label": {"type": "string"},
+			"fieldtype": {"type": "string", "enum": ["Data", "Small Text", "Text", "Int", "Float", "Currency", "Percent", "Date", "Datetime", "Time", "Check", "Select", "Link", "Phone", "Attach", "Attach Image"]}, "options": {"type": "string"}, "insert_after": {"type": "string"}}, "required": ["action", "doctype"]}},
 ]
 RECORD = {"type": "object", "properties": {"doctype": {"type": "string"}, "name": {"type": "string"}}, "required": ["doctype", "name"]}
 TOOLS += [

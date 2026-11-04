@@ -273,15 +273,17 @@ def confirm(ticket):
 		said = [strip_html_tags(cstr(_message(row))) for row in (frappe.local.message_log or [])]
 		frappe.local.message_log = []
 		reason = (said[-1] if said else "") or strip_html_tags(cstr(error)) or _("Something on the site refused it.")
-		return {"answer": _("Not saved: {0}").format(reason) + "\n" + _("Tell me the missing details and I will prepare it again."), "failed": True}
+		return {"answer": _("Not saved: {0}").format(reason) + "\n" + _("Tell me what to change and I will prepare it again."), "failed": True}
 	log = frappe.cache.get_value("nova:action_log:" + store["id"])
 	if log:
 		frappe.db.set_value("AI Question", log, "action", f"{verb} {store['doctype']} {name}"[:140], update_modified=False)
-	link = f"[[{store['doctype']}/{name}|{name}]]"
+	link = f"[[{store['doctype']}/{name}|{name}]]" if store["action"] != "add_field" else ""
 	if store["action"] == "workflow":
 		return {"answer": _("{0} done on {1}.").format(_(store["workflow_action"]), link) + " " + _("It is now {0}.").format(_(frappe.get_doc(store["doctype"], name).get(frappe.db.get_value("Workflow", {"document_type": store["doctype"], "is_active": 1}, "workflow_state_field") or "workflow_state") or store["next_state"]))}
 	if store["action"] == "assign":
 		return {"answer": _("Assigned {0} to {1}.").format(link, store["full_name"])}
+	if store["action"] == "add_field":
+		return {"answer": _("Added the field **{0}** to {1}. Reload the {1} form to see it.").format(store["field"]["label"], _(store["doctype"]))}
 	if store["action"] == "schedule":
 		return {"answer": _("Scheduled. You will get the answer as a notification; change or stop it in {0}.").format(link)}
 	return {"answer": f"{_(verb)} {link}."}
