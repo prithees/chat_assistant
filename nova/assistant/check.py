@@ -671,6 +671,10 @@ def _jarvis_checks(results, user):
 	second = tools.tool_sql({"sql": "SELECT `item_code`, `actual_qty` FROM `Bin` LIMIT 1"})
 	frappe.local.nova_offered = frappe.local.nova_tools = frappe.local.nova_stock_nudged = None
 	_add(results, "jarvis", "a stock query is sent to stock_level once, then allowed", "stock_level" in cstr(first.get("error")) and "error" not in second, "nudge then rows", [first.get("error"), second.get("error")])
+	for doctype, rule, expected in (("ToDo", "description needed", "not doc.description"), ("ToDo", "date cannot be in the past", "getdate(doc.date) < getdate(today())"),
+			("ToDo", "description needed when status is Open", None)):
+		got = validations.quick(doctype, rule)
+		_add(results, "jarvis", f"simple rule '{rule}' is written without the AI", (expected in got["condition"]) if expected and got else got is None and expected is None, expected, got)
 	page = schedules.html("**12** leads\n- [[Lead/LEAD-1|Ravi]]\n- second", {"columns": ["name"], "rows": [{"name": "<b>x</b>"}], "total": 1})
 	_add(results, "jarvis", "notification text keeps links and escapes values", '<a href="/app/lead/LEAD-1">Ravi</a>' in page and "<b>12</b>" in page and "&lt;b&gt;x" in page, True, page)
 	if erp.available():

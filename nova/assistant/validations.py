@@ -133,15 +133,71 @@ def _json(text):
 		return None
 
 
+WRITE_SECONDS = 30
+LAYOUT = {"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Fold", "Heading", "Image"}
+NEEDED = re.compile(r"\b(needed|need|required|require|mandatory|compulsory|must (be )?(filled|given|entered|set|have)|(cannot|can'?t|must not|should not) be (empty|blank|missing))\b")
+DIGITS = re.compile(r"\b(\d{1,2})\s*digits?\b")
+PAST = re.compile(r"\b((cannot|can'?t|must not|should not) be (in the )?past|no(t)? (a )?past|past dates?)\b")
+POSITIVE = re.compile(r"\b(positive|(greater|more|bigger|higher) than (0|zero)|above (0|zero)|not (be )?(0|zero)|non.?zero)\b")
+CONDITIONAL = re.compile(r"\b(if|when|unless|only|except|either|or|after|before|while|than (\d|[a-z]+ [a-z]+)|between)\b")
+DATES = {"Date", "Datetime"}
+NUMBERS = {"Int", "Float", "Currency", "Percent"}
+
+
+def _field_in(meta, low):
+	low = re.sub(r"\bnumber\b", "no", re.sub(r"\bno\.", "no", low))
+	found = []
+	for df in meta.fields:
+		if df.fieldtype in LAYOUT or df.hidden:
+			continue
+		own = df.fieldname.replace("_", " ")
+		for name in {re.sub(r"\bnumber\b", "no", cstr(df.label).lower().strip().replace("no.", "no")), own}:
+			if name and len(name) > 2 and re.search(rf"\b{re.escape(name)}\b", low):
+				found.append((len(name) + (0.5 if name == own else 0), df))
+	found.sort(key=lambda row: -row[0])
+	best = [df for size, df in found if size == found[0][0]] if found else []
+	return best[0] if len({df.fieldname for df in best}) == 1 else None
+
+
+def quick(doctype, rule):
+	low = re.sub(r"\s+", " ", cstr(rule).lower()).strip()
+	if CONDITIONAL.search(low.replace("greater than", "").replace("more than", "")):
+		return None
+	meta = frappe.get_meta(doctype)
+	df = _field_in(meta, low)
+	if not df:
+		return None
+	field, label = df.fieldname, _(df.label or df.fieldname)
+	number = DIGITS.search(low)
+	if number and df.fieldtype in ("Data", "Phone", "Int", "Small Text"):
+		size = cint(number.group(1))
+		return {"condition": f"bool(doc.{field}) and len(digits(doc.{field})) != {size}", "message": _("{0} must be exactly {1} digits.").format(label, size), "event": "Save"}
+	if PAST.search(low) and df.fieldtype in DATES:
+		return {"condition": f"bool(doc.{field}) and getdate(doc.{field}) < getdate(today())", "message": _("{0} cannot be in the past.").format(label), "event": "Save"}
+	if POSITIVE.search(low) and df.fieldtype in NUMBERS:
+		return {"condition": f"flt(doc.{field}) <= 0", "message": _("{0} must be more than zero.").format(label), "event": "Save"}
+	if NEEDED.search(low) and not number:
+		return {"condition": f"not doc.{field}", "message": _("{0} is required.").format(label), "event": "Save"}
+	return None
+
+
 def write(doctype, rule):
-	from nova.assistant import provider
+	from nova.assistant import guard, provider
 	if not frappe.db.exists("DocType", doctype):
 		frappe.throw(_("{0} is not a document type.").format(doctype))
+	found = quick(doctype, rule)
+	if found:
+		compile_check(found["condition"], doctype)
+		return found
+	guard.start(WRITE_SECONDS)
 	if not provider.key():
 		frappe.throw(_("Add an API key in AI Settings first."))
 	meta = frappe.get_meta(doctype)
 	system = PROMPT.format(doctype=doctype, submittable=" (submittable)" if meta.is_submittable else "", fields=_fields(doctype))
-	reply, _model = provider.complete(system, [{"role": "user", "content": cstr(rule)[:1000]}], timeout=40)
+	try:
+		reply, _model = provider.complete(system, [{"role": "user", "content": cstr(rule)[:1000]}], timeout=WRITE_SECONDS, quick=True)
+	except guard.DeadlineExceeded:
+		frappe.throw(_("The AI took too long. Try again, or write the rule more simply, for example: Territory is required."))
 	found = _json(reply) or {}
 	condition = cstr(found.get("condition")).strip()
 	if not condition:
@@ -181,6 +237,14 @@ def validate_rule(doc):
 		frappe.throw(_("{0} cannot have rules.").format(doc.reference_doctype))
 	if doc.event == "Submit" and not frappe.get_meta(doc.reference_doctype).is_submittable:
 		frappe.throw(_("{0} is not submitted, so pick Save.").format(doc.reference_doctype))
+	if doc.rule and not doc.condition and doc.reference_doctype:
+		try:
+			found = write(doc.reference_doctype, doc.rule)
+			doc.condition, doc.message = found["condition"], doc.message or found["message"]
+			if found.get("event") and not doc.get_doc_before_save():
+				doc.event = found["event"]
+		except Exception:
+			frappe.local.message_log = []
 	if doc.enabled and not (doc.condition and doc.message):
 		frappe.throw(_("Write the check and its message before enabling the rule."))
 	if doc.condition:

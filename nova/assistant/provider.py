@@ -105,9 +105,11 @@ def _usage(model, data):
 	used["model"] = model
 
 
-def openai(system, messages, chain=None, tools=None, tool_choice="auto", timeout=60):
+def openai(system, messages, chain=None, tools=None, tool_choice="auto", timeout=60, light=False):
 	last = None
 	body = {"messages": [{"role": "system", "content": system}] + messages, "temperature": 0.2}
+	if light and "generativelanguage" in (settings().assistant_base_url or ""):
+		body["reasoning_effort"] = "low"
 	if tools:
 		body.update({"tools": [{"type": "function", "function": {"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}} for tool in tools],
 			"tool_choice": tool_choice})
@@ -162,7 +164,17 @@ def claude(system, messages, chain=None, tools=None, tool_choice=None, max_token
 	last.raise_for_status()
 
 
-def complete(system, messages, timeout=25):
+def complete(system, messages, timeout=25, quick=False):
+	if openai_mode() and quick:
+		chain = models()
+		for place, model in enumerate(chain):
+			guard.check_time(4)
+			try:
+				message, _used = openai(system, messages, chain=[model], timeout=min(timeout, max(4.0, guard.remaining() * (0.6 if place < len(chain) - 1 else 1))), light=True)
+				return str(message.get("content") or ""), _used
+			except (requests.Timeout, requests.HTTPError):
+				frappe.local.message_log = []
+		raise guard.DeadlineExceeded(_("The answer took too long."))
 	if openai_mode():
 		message, _used = openai(system, messages, timeout=timeout)
 		return str(message.get("content") or ""), _used

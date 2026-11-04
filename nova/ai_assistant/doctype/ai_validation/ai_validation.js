@@ -5,7 +5,8 @@ frappe.ui.form.on("AI Validation", {
 				frappe.msgprint(__("Fill in Document Type and Rule first."));
 				return;
 			}
-			frappe.xcall("nova.api.validation.write", { doctype: frm.doc.reference_doctype, rule: frm.doc.rule }).then(out => {
+			frappe.call({ method: "nova.api.validation.write", args: { doctype: frm.doc.reference_doctype, rule: frm.doc.rule }, freeze: true, freeze_message: __("Writing the check…") }).then(r => {
+				const out = r.message || {};
 				frm.set_value("condition", out.condition);
 				frm.set_value("message", out.message);
 				if (out.event) frm.set_value("event", out.event);

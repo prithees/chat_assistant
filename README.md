@@ -58,7 +58,7 @@ Use **Try** on the form to run it before switching it on. The AI uses a company 
 
 In **AI Validation**, pick a document type and write the rule in words, for example "A lead's mobile number must be exactly 10 digits".
 
-- **Write Check** asks the AI for a one-line condition that is true when a document breaks the rule, plus the message to show.
+- **Write Check** writes a one-line condition that is true when a document breaks the rule, plus the message to show. Simple rules (a field is required, must be N digits, cannot be in the past, must be more than zero) are written at once without the AI; anything else asks the AI and gives up after 30 seconds. Saving a rule with an empty check writes it the same way.
 - **Test** runs the condition on the last 200 records and shows how many would have been blocked.
 - Once **Enabled**, every save (or submit, with **Check On: Submit**) of that document type is checked, from the desk, the API, imports and mobile apps alike.
 
