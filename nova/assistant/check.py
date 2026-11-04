@@ -3,7 +3,7 @@ import re
 
 import frappe
 import frappe.utils
-from frappe.utils import flt
+from frappe.utils import cstr, flt
 
 from nova.api import chat
 from nova.assistant import actions, agent, catalog, choose, custom, erp, memory, validations, extensions, figures, guard, knowledge, people, quality, records, reports, sql, tools
@@ -199,6 +199,8 @@ def _action_checks(results, user):
 	_add(results, "action", "unknown field refused", "error" in bad, "error", bad)
 	badlink = actions.propose({"action": "create", "doctype": "ToDo", "values": {"description": "x", "allocated_to": "nobody@nowhere.invalid"}})
 	_add(results, "action", "bad link refused", "error" in badlink, "error", badlink)
+	ghost = actions.propose({"action": "create", "doctype": "No Such Doctype", "values": {}})
+	_add(results, "action", "unknown doctype refused", "error" in ghost, "error", ghost)
 	frappe.local.nova_action = None
 	made = actions.propose({"action": "create", "doctype": "ToDo", "values": {"description": "NOVA check"}})
 	card = frappe.local.nova_action
@@ -658,6 +660,17 @@ def _jarvis_checks(results, user):
 		_add(results, "jarvis", "confirmed schedule is saved with its next run", verb == "Scheduled" and doc.next_run and frappe.utils.get_datetime(doc.next_run).strftime("%A %H:%M") == "Friday 17:30", "Friday 17:30", doc.next_run)
 	linked = agent.polish("Cash (`Account/Cash In Hand - SR`) and `Lead/NOPE-1`") if frappe.db.exists("Account", "Cash In Hand - SR") else "[[Account/Cash In Hand - SR|x]] `Lead/NOPE-1`"
 	_add(results, "jarvis", "a record written in backticks becomes a link", "[[Account/Cash In Hand - SR|" in linked and "`Lead/NOPE-1`" in linked, True, linked)
+	if erp.available() and frappe.db.exists("Item", "SAND"):
+		kilos = erp.stock_level({"item": "sand", "unit": "kgs"})
+		row = (kilos.get("rows") or [{}])[0]
+		_add(results, "jarvis", "stock_level converts to the unit asked with the item's own conversion", "qty_in_kg" in row and row.get("conversion"), "qty_in_kg", row)
+		ghost = erp.stock_level({"item": "sand", "warehouse": "sand"})
+		_add(results, "jarvis", "a warehouse that does not exist is an error, not zero stock", "error" in ghost and ghost.get("warehouses") is not None, "error", ghost.get("error"))
+	frappe.local.nova_offered, frappe.local.nova_tools, frappe.local.nova_stock_nudged = ["stock_level", "run_sql"], [], False
+	first = tools.tool_sql({"sql": "SELECT `item_code`, `actual_qty` FROM `Bin` LIMIT 1"})
+	second = tools.tool_sql({"sql": "SELECT `item_code`, `actual_qty` FROM `Bin` LIMIT 1"})
+	frappe.local.nova_offered = frappe.local.nova_tools = frappe.local.nova_stock_nudged = None
+	_add(results, "jarvis", "a stock query is sent to stock_level once, then allowed", "stock_level" in cstr(first.get("error")) and "error" not in second, "nudge then rows", [first.get("error"), second.get("error")])
 	page = schedules.html("**12** leads\n- [[Lead/LEAD-1|Ravi]]\n- second", {"columns": ["name"], "rows": [{"name": "<b>x</b>"}], "total": 1})
 	_add(results, "jarvis", "notification text keeps links and escapes values", '<a href="/app/lead/LEAD-1">Ravi</a>' in page and "<b>12</b>" in page and "&lt;b&gt;x" in page, True, page)
 	if erp.available():

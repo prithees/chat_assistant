@@ -66,7 +66,7 @@ GUIDE = (
 	(("why_no_access",), "- Why the user cannot see or do something: why_no_access."),
 	(("person_activity",), "- How a person performed or what they did: person_activity. Report the counts it gives and what they cover; do not judge the person beyond them."),
 	(("find_duplicates", "missing_data"), "- Duplicate records: find_duplicates. Empty fields: missing_data."),
-	(("stock_level",), "- Stock on hand, stock value, quantity in a warehouse: stock_level, never your own query on stock tables."),
+	(("stock_level",), "- Stock on hand, stock value, quantity in a warehouse: stock_level, never your own query on stock tables. When the user asks in a unit (kg, meter, box), pass it as unit."),
 	(("party_summary",), "- One customer's or supplier's outstanding, dues, orders or payments: party_summary."),
 	(("navigate", "open_view"), "- Only when the user asks to open or go to something: navigate for a settings page, report, page or workspace by name; open_view for a filtered list, a record or a new form. "
 		"When they ask to list or show records, show them with run_sql instead. Never write a URL."),

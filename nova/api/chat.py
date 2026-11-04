@@ -137,7 +137,7 @@ def _reply(text, answer, source, started, outcome="answered"):
 
 
 def _reset():
-	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows", "nova_custom_tools", "nova_steps", "nova_recalled"):
+	for name in ("nova_tools", "nova_queries", "nova_usage", "nova_table", "nova_action", "nova_options", "nova_result_query", "nova_evidence", "nova_said", "nova_selectable", "nova_links", "nova_text", "nova_last_rows", "nova_custom_tools", "nova_steps", "nova_recalled", "nova_stock_nudged", "nova_offered"):
 		setattr(frappe.local, name, None)
 
 

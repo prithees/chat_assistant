@@ -52,6 +52,8 @@ def stock_level(args):
 			where.append(f"sle.`warehouse` = {frappe.db.escape(place)}")
 		else:
 			words = _words(place)
+			if words and not frappe.db.sql(f"SELECT `name` FROM `tabWarehouse` w WHERE {_like('w.`name`', words)} LIMIT 1"):
+				return {"error": _("No warehouse called {0}. Leave warehouse empty unless the user named one.").format(place), "warehouses": frappe.get_list("Warehouse", filters={"is_group": 0}, pluck="name", limit_page_length=15)}
 			if words:
 				where.append(f"({_like('sle.`warehouse`', words)})")
 	group = args.get("group_by") or "item_warehouse"
@@ -71,12 +73,57 @@ def stock_level(args):
 		"qty_by_unit": [{"unit": row["stock_uom"], "qty": flt(row["qty"], 3)} for row in totals if abs(flt(row["qty"])) > 0.0001],
 		"total_value": flt(sum(flt(row["value"]) for row in totals), 2), "rows": rows[:60],
 		"note": "Quantities in different units must never be added together."}
+	if cstr(args.get("unit")).strip():
+		_in_unit(result, rows, cstr(args.get("unit")).strip())
 	from nova.assistant import tools
 	frappe.local.nova_queries = (getattr(frappe.local, "nova_queries", None) or []) + [query]
 	result.update(tools._present(rows, {"type": "sql", "sql": query}, args.get("show") or "auto"))
 	if result.get("shown_as_table"):
 		result["rows"] = result["rows"][:tools.TABLE_PREVIEW]
 	return result
+
+
+UNIT_WORDS = {"kg": "kg", "kgs": "kg", "kilo": "kg", "kilos": "kg", "kilogram": "kg", "kilograms": "kg", "g": "gram", "gm": "gram", "gms": "gram", "grams": "gram", "ton": "tonne", "tons": "tonne", "tonnes": "tonne",
+	"mtr": "meter", "mtrs": "meter", "metre": "meter", "metres": "meter", "meters": "meter", "nos": "nos", "no": "nos", "pcs": "nos", "pieces": "nos", "piece": "nos", "ltr": "litre", "liter": "litre", "liters": "litre", "litres": "litre",
+	"bags": "bag", "boxes": "box"}
+
+
+def _unit_key(text):
+	low = re.sub(r"[^a-z]", "", cstr(text).lower())
+	return UNIT_WORDS.get(low, low)
+
+
+def _in_unit(result, rows, unit):
+	wanted = _unit_key(unit)
+	items = list({row.get("item_code") for row in rows if row.get("item_code")})[:200]
+	if not items:
+		result["unit_note"] = _("Group by item to convert to {0}.").format(unit)
+		return
+	factors = {}
+	for row in frappe.get_all("UOM Conversion Detail", filters={"parenttype": "Item", "parent": ("in", items)}, fields=["parent", "uom", "conversion_factor"]):
+		if _unit_key(row.uom) == wanted and flt(row.conversion_factor):
+			factors[row.parent] = (row.uom, flt(row.conversion_factor))
+	weights = {row.name: row for row in frappe.get_all("Item", filters={"name": ("in", items)}, fields=["name", "weight_per_unit", "weight_uom"])}
+	missing = []
+	for row in rows:
+		code = row.get("item_code")
+		if not code:
+			continue
+		if _unit_key(row.get("stock_uom")) == wanted:
+			row[f"qty_in_{wanted}"] = flt(row["qty"], 3)
+		elif code in factors:
+			uom, factor = factors[code]
+			row[f"qty_in_{wanted}"] = flt(flt(row["qty"]) / factor, 3)
+			row["conversion"] = _("1 {0} = {1} {2}, as set on the item").format(uom, factor, row.get("stock_uom"))
+		elif weights.get(code) and flt(weights[code].weight_per_unit) and _unit_key(weights[code].weight_uom) == wanted:
+			row[f"qty_in_{wanted}"] = flt(flt(row["qty"]) * flt(weights[code].weight_per_unit), 3)
+			row["conversion"] = _("1 {0} weighs {1} {2}, as set on the item").format(row.get("stock_uom"), weights[code].weight_per_unit, weights[code].weight_uom)
+		else:
+			missing.append(code)
+	if missing:
+		result["no_conversion"] = missing[:20]
+	result["unit_note"] = ("Give the quantity in the unit asked and say the conversion used, as written. If a conversion looks backwards (for example 1 Kg = 34 Bag), say the item's unit setting may be the wrong way round. "
+		"For items in no_conversion, give the stock unit quantity and say the item has no conversion to that unit.")
 
 
 def _find_party(party_type, text):

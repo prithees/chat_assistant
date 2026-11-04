@@ -273,9 +273,16 @@ def _name_columns(table, user):
 	return out
 
 
+STOCK_TABLES = re.compile(r"`(Bin|Stock Ledger Entry)`", re.I)
+
+
 def tool_sql(args):
 	user = frappe.session.user
 	query = args.get("sql")
+	offered = getattr(frappe.local, "nova_offered", None) or []
+	if "stock_level" in offered and STOCK_TABLES.search(query or "") and "stock_level" not in (getattr(frappe.local, "nova_tools", None) or []) and not getattr(frappe.local, "nova_stock_nudged", False):
+		frappe.local.nova_stock_nudged = True
+		return {"error": "Stock on hand comes from stock_level: call it with the item, a warehouse only if the user named one, and unit when the user asked in kg, meter or another unit. Query stock tables yourself only for something stock_level cannot give, such as movements or items with no stock."}
 	try:
 		rows, used = sql.run(query, user)
 	except sql.Refused as error:
@@ -369,7 +376,8 @@ TOOLS += [
 	{"name": "match_name", "description": "Find records whose name is spelt like the given text, across all named records or the given doctypes. Use when a name matches nothing.",
 		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "doctypes": {"type": "array", "items": {"type": "string"}}}, "required": ["text"]}},
 	{"name": "stock_level", "description": "Stock on hand from the stock ledger as of a date: by item, warehouse, item group or item and warehouse, with quantity per unit and value. Give item and warehouse words to narrow it.",
-		"input_schema": {"type": "object", "properties": {"item": {"type": "string"}, "warehouse": {"type": "string"}, "as_of": {"type": "string"}, "company": {"type": "string"},
+		"input_schema": {"type": "object", "properties": {"item": {"type": "string"}, "warehouse": {"type": "string", "description": "Only a warehouse the user named."}, "as_of": {"type": "string"}, "company": {"type": "string"},
+			"unit": {"type": "string", "description": "The unit the user asked in, such as kg, when it may differ from the stock unit."},
 			"group_by": {"type": "string", "enum": ["item_warehouse", "item", "warehouse", "item_group"]}, "show": SHOW}}},
 	{"name": "party_summary", "description": "One customer or supplier: ledger balance, unpaid and overdue invoices, open orders, payments and advances.",
 		"input_schema": {"type": "object", "properties": {"party": {"type": "string"}, "party_type": {"type": "string", "enum": ["Customer", "Supplier"]}, "company": {"type": "string"}}, "required": ["party"]}},

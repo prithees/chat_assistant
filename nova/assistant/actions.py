@@ -4,7 +4,6 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, escape_html, format_datetime, formatdate, getdate, nowdate
 
-from nova.assistant import catalog
 
 KEY = "nova:action:"
 LIFE = 900
@@ -13,7 +12,7 @@ LAYOUT = {"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Fold"
 
 
 def _writable(doctype):
-	if not doctype or doctype not in catalog.parents():
+	if not doctype or not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
 		return _("{0} is not a document type on this site.").format(doctype)
 	meta = frappe.get_meta(doctype)
 	if meta.issingle or meta.istable or meta.is_virtual or meta.module in BLOCKED_MODULES:

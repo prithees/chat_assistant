@@ -37,7 +37,7 @@ def models():
 
 
 def down():
-	return bool(frappe.cache.get_value(DOWN_KEY))
+	return bool(frappe.cache.get_value(DOWN_KEY, expires=True))
 
 
 def unavailable(error):
@@ -90,7 +90,7 @@ def _daily_limit(delay):
 
 
 def quota_until():
-	value = frappe.cache.get_value(QUOTA_KEY)
+	value = frappe.cache.get_value(QUOTA_KEY, expires=True)
 	return get_datetime(value) if value else None
 
 
