@@ -50,7 +50,10 @@
 							</div>
 							<div v-if="row.table" class="nv-table-foot">
 								<span v-if="!row.table.chart">{{ countText(row.table) }}</span>
-								<button v-if="row.log && row.table.export !== false" type="button" @click="download(row.log)"><NvIcon name="download" :size="13" />{{ __("Download") }}</button>
+								<span v-if="row.log && row.table.export !== false" class="nv-downloads">
+								<button type="button" @click="download(row.log, 'csv')"><NvIcon name="download" :size="13" />{{ __("CSV") }}</button>
+								<button type="button" @click="download(row.log, 'xlsx')"><NvIcon name="download" :size="13" />{{ __("Excel") }}</button>
+							</span>
 							</div>
 							<div v-if="row.links && row.links.length" class="nv-links">
 								<button v-for="(link, b) in row.links" :key="b" type="button" @click="go(link)"><NvIcon :name="link.kind === 'url' ? 'download' : 'open'" :size="13" />{{ link.label }}</button>
@@ -86,6 +89,7 @@
 				</div>
 				<form class="nv-form" @submit.prevent="send()">
 					<textarea ref="input" v-model="draft" rows="1" :placeholder="__('Ask NOVA anything…')" :disabled="pending" @keydown.enter.exact.prevent="send()" @keydown.up="recall($event, -1)" @keydown.down="recall($event, 1)" @input="typed"></textarea>
+					<button v-if="canSpeak" type="button" class="nv-mic" :class="{ on: listening }" :disabled="pending" :title="listening ? __('Stop') : __('Speak')" :aria-label="listening ? __('Stop') : __('Speak')" :aria-pressed="listening" @click="listen"><NvIcon name="mic" :size="16" /></button>
 					<button type="submit" class="nv-send" :disabled="pending || !draft.trim()" :aria-label="__('Send')"><NvIcon name="send" :size="16" /></button>
 				</form>
 			</section>
@@ -111,6 +115,7 @@ const PATHS = {
 	send: "M4 12 20 4l-6 16-3-7z M11 13l9-9",
 	download: "M12 4v11 M7 11l5 5 5-5 M5 20h14",
 	open: "M14 4h6v6 M20 4l-9 9 M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+	mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5 11a7 7 0 0 0 14 0 M12 18v3",
 };
 
 const NvIcon = {
@@ -140,10 +145,11 @@ export default {
 	components: { NvIcon },
 	props: { route: { type: String, default: "" } },
 	data() {
-		return { open: false, messages: [], draft: "", pending: false, suggest: [], smart: false, canLog: false, hidden: [], face: "/assets/nova/images/nova.png", at: -1, kept: "", step: "", waiting: null };
+		return { open: false, messages: [], draft: "", pending: false, suggest: [], smart: false, canLog: false, hidden: [], face: "/assets/nova/images/nova.png", at: -1, kept: "", step: "", waiting: null, listening: false, speech: null };
 	},
 	computed: {
 		visible() { return !this.hidden.includes(this.route); },
+		canSpeak() { return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition); },
 		hello() {
 			const name = (frappe.session.user_fullname || "").split(" ")[0];
 			return name ? __("Hi {0}! Ask me about anything in this system you can see.", [name]) : __("Hi! Ask me about anything in this system you can see.");
@@ -189,7 +195,10 @@ export default {
 				if (this.$refs.input) this.$refs.input.focus();
 			});
 		},
-		close() { this.open = false; },
+		close() {
+			this.open = false;
+			if (this.speech) this.speech.stop();
+		},
 		reset() {
 			this.messages = [];
 			this.save();
@@ -309,8 +318,35 @@ export default {
 		countText(table) {
 			return table.total > table.rows.length ? __("First {0} of {1} rows", [table.rows.length, table.total]) : __("{0} rows", [table.total]);
 		},
-		download(log) {
-			window.open(`/api/method/nova.api.chat.export?log=${encodeURIComponent(log)}`, "_blank", "noopener");
+		download(log, format) {
+			window.open(`/api/method/nova.api.chat.export?log=${encodeURIComponent(log)}&format=${format}`, "_blank", "noopener");
+		},
+		listen() {
+			if (this.listening) {
+				if (this.speech) this.speech.stop();
+				return;
+			}
+			const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+			const speech = new Speech();
+			const start = this.draft ? this.draft.replace(/\s*$/, " ") : "";
+			speech.lang = navigator.language || "en-IN";
+			speech.interimResults = true;
+			speech.continuous = false;
+			speech.onresult = event => {
+				this.draft = start + Array.from(event.results).map(result => result[0].transcript).join("");
+				this.$nextTick(this.grow);
+			};
+			speech.onend = () => {
+				this.listening = false;
+				this.speech = null;
+				if (this.$refs.input) this.$refs.input.focus();
+			};
+			speech.onerror = () => {
+				this.listening = false;
+			};
+			this.speech = speech;
+			this.listening = true;
+			speech.start();
 		},
 		async decide(row, yes) {
 			row.action.busy = true;
@@ -465,6 +501,13 @@ export default {
 .nv-form textarea::-webkit-scrollbar { display: none; }
 .nv-form textarea:focus { border-color: var(--pb-accent); box-shadow: 0 0 0 3px rgba(37,99,235,.15); background: var(--pb-card); }
 .nv-send { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border: 0; border-radius: 12px; background: linear-gradient(135deg, #2563eb, #4f46e5); color: #fff; cursor: pointer; transition: transform .15s ease, opacity .15s ease; }
+.nv-mic { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border: 1px solid var(--pb-line); border-radius: 12px; background: var(--pb-card); color: var(--pb-muted); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.nv-mic:hover:not(:disabled) { color: var(--pb-ink); background: var(--pb-track); }
+.nv-mic.on { border-color: rgba(220,38,38,.35); background: #fef2f2; color: #dc2626; animation: nv-pulse 1.2s infinite ease-in-out; }
+.nv-mic:disabled { opacity: .45; cursor: default; }
+@keyframes nv-pulse { 50% { box-shadow: 0 0 0 4px rgba(220,38,38,.15); } }
+.nv-downloads { display: inline-flex; gap: 4px; margin-left: auto; }
+.nv-table-foot .nv-downloads button { margin-left: 0; }
 .nv-send:hover:not(:disabled) { transform: translateY(-1px); }
 .nv-send:disabled { opacity: .45; cursor: default; }
 @media (max-width: 480px) { .nv { right: 12px; left: 12px; bottom: 12px; width: auto; max-width: none; } .nv-fab { right: 14px; bottom: 14px; } }

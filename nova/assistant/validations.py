@@ -7,7 +7,7 @@ from frappe.utils import add_days, add_months, cint, cstr, date_diff, flt, getda
 from frappe.utils.safe_exec import safe_eval
 
 KEY = "nova:validations"
-SKIP = {"AI Validation", "AI Question", "AI Memory", "Error Log", "Version", "Comment", "Activity Log", "Access Log", "Scheduled Job Log", "Route History"}
+SKIP = {"AI Validation", "AI Question", "AI Memory", "AI Note", "AI Schedule", "Error Log", "Version", "Comment", "Activity Log", "Access Log", "Scheduled Job Log", "Route History"}
 TEST_LIMIT = 200
 EXAMPLES = 10
 PATTERN_LIMIT = 200

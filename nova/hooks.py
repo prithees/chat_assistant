@@ -13,3 +13,9 @@ doc_events = {
 		"before_submit": "nova.assistant.validations.on_submit",
 	}
 }
+
+scheduler_events = {
+	"cron": {
+		"*/10 * * * *": ["nova.assistant.schedules.run_due"],
+	}
+}

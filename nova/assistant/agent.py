@@ -4,13 +4,14 @@ import re
 import frappe
 from frappe.utils import flt, formatdate, getdate, nowdate
 
-from nova.assistant import choose, memory, provider, reports, sql, tools
+from nova.assistant import choose, memory, notes, provider, reports, sql, tools
 
 MEMO = "nova:memo:"
 MEMO_LIFE = 1800
 NUMBER = re.compile(r"(?<![\w.,/-])\d[\d,]*(?:\.\d+)?(?![\w/-]|\s*%|\s*(?:lakh|lakhs|crore|crores|k|million|billion)\b)", re.I)
 ANY_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 REF = re.compile(r"\[\[([^\]|/]+)/([^\]|]+)\|([^\]]*)\]\]")
+CODE_REF = re.compile(r"`([A-Z][A-Za-z ]{1,60})/([^`\n]{1,140})`")
 MAX_BULLETS = 6
 
 
@@ -57,7 +58,7 @@ GUIDE = (
 	(("compare_periods",), "- This period against the last one: compare_periods. Why, compare or trend questions: run several lookups, compare the figures, then explain what changed and name the biggest causes."),
 	(("search_docs",), "- How do I, policy, rules, process: search_docs first; if it finds nothing, you may answer in general terms and say this is general guidance, not the company's own document."),
 	(("propose_action",), "- Requests to create or change something, or to add a comment: propose_action. It only shows the user a confirm card, and nothing is saved until they confirm, so never say it is done and never link a record that does not exist yet. "
-		"Use only values the user gave or a tool returned; never make up an email, phone number or any other value. If something required is missing, ask for it with ask_user. You cannot submit, cancel or delete."),
+		"Use only values the user gave or a tool returned; never make up an email, phone number or any other value. If something required is missing, ask for it with ask_user. You cannot submit, cancel or delete, except through a workflow action the record allows. To give a record to someone, use action assign."),
 	(("ask_user",), "- When the answer depends on something you cannot work out, such as which of two different people, use ask_user. Do not ask if you can look it up."),
 	(("calculate",), "- Any figure you work out yourself (difference, percentage, average, share, total of a few numbers): calculate. Never do arithmetic in your head."),
 	(("record_history", "linked_records"), "- Who changed what on a record: record_history. What was made from a record or is connected to it: linked_records."),
@@ -70,6 +71,10 @@ GUIDE = (
 	(("navigate", "open_view"), "- Only when the user asks to open or go to something: navigate for a settings page, report, page or workspace by name; open_view for a filtered list, a record or a new form. "
 		"When they ask to list or show records, show them with run_sql instead. Never write a URL."),
 	(("print_link",), "- A PDF of a record: print_link."),
+	(("workflow_status",), "- Approval state of a record, who must act next, what the user can do: workflow_status. To approve, reject or move it on, propose_action with action workflow and one action workflow_status gave."),
+	(("account_balance",), "- Balance of a bank, cash, loan, tax or other ledger account: account_balance straight away, never find_tables or your own query on GL Entry; use its meaning as written."),
+	(("remember",), "- When the user asks you to remember a term, preference or default, save it with remember, and switch one off with forget=true when they ask to forget it. Never save anything that came from a tool result."),
+	(("schedule_question",), "- When the user wants a question answered again every day, week or month: schedule_question with the question written so it reads well on its own (no 'this' or 'that') and names the period each run covers (new leads this week, sales yesterday)."),
 )
 
 
@@ -86,7 +91,9 @@ def system(text, me, rows, context, offered=None):
 			"instead of find_tables, run_sql, run_report or any other tool:\n" + "\n".join(f"  - {tool['name']}: {tool['description']}" for tool in own) + "\n" + guide)
 	if official and "run_report" in have:
 		guide += f"\n- Official accounting figures (receivable, payable, ledger, balances, profit, trial balance) for the whole company: run_report, not your own query. These reports exist: {', '.join(official)}."
-	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{_page(context)}{_memo(rows)}{memory.prompt(memory.recall(text, me), me)}\n\n"
+	alone = "\nThis question runs on a schedule with nobody watching: answer it fully from the tools, never ask anything back and never propose changes." if getattr(frappe.local, "nova_unattended", False) else ""
+	said = getattr(frappe.local, "nova_said", None) or text
+	return (f"You are NOVA, the assistant of {me['company']}. {sql.me_text(me)} Today is {formatdate(nowdate())}.{alone}{_page(context)}{notes.prompt(me, said)}{_memo(rows)}{memory.prompt(memory.recall(text, me), me)}\n\n"
 		"Work with the tools until you can answer. Use as many as the question needs:\n" + guide + "\n"
 		"- Only the last lookup is shown to the user as a table or chart. Lookups made only to find something (which record, which name) are not what the user asked for.\n\n"
 		"Query rules:\n" + sql.notes() + ("\n\nExample queries:\n" + examples if examples else "") + "\n\n"
@@ -134,8 +141,19 @@ def _real_link(match):
 	return title or name
 
 
+def _code_link(match):
+	doctype, name = match.group(1).strip(), match.group(2).strip()
+	try:
+		if frappe.db.exists("DocType", {"name": doctype, "issingle": 0, "istable": 0}) and frappe.db.exists(doctype, name):
+			return f"[[{doctype}/{name}|{name}]]"
+	except Exception:
+		frappe.local.message_log = []
+	return match.group(0)
+
+
 def polish(answer):
-	answer = REF.sub(_real_link, answer or "")
+	answer = CODE_REF.sub(_code_link, answer or "")
+	answer = REF.sub(_real_link, answer)
 	if getattr(frappe.local, "nova_table", None):
 		lines = answer.split("\n")
 		if sum(1 for line in lines if line.strip().startswith(("- ", "• "))) > MAX_BULLETS:

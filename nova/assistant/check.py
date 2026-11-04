@@ -592,9 +592,106 @@ def _quota_checks(results):
 			frappe.cache.set_value(provider.QUOTA_KEY, saved, expires_in_sec=max(60, int((frappe.utils.get_datetime(saved) - frappe.utils.now_datetime()).total_seconds())))
 
 
+def _jarvis_checks(results, user):
+	from datetime import datetime
+	from nova.assistant import notes, provider, schedules
+	frappe.set_user("Administrator")
+	for text, tool in (("remember that GI means Great Indian warehouse", "remember"), ("who has to approve SO-0001", "workflow_status"), ("send me sales every monday at 9", "schedule_question"), ("what is our bank balance", "account_balance")):
+		names = {row["name"] for row in choose.offered(text, [], None)}
+		_add(results, "jarvis", f"'{text}' offers {tool}", tool in names, tool, sorted(names))
+	if user:
+		frappe.set_user(user)
+		try:
+			frappe.get_doc({"doctype": "AI Note", "note": "Everyone check note", "applies_to": "Everyone"}).insert()
+			shared = "saved"
+		except frappe.PermissionError:
+			frappe.local.message_log = []
+			shared = "refused"
+		_add(results, "jarvis", "a plain user cannot write a note for everyone", shared == "refused", "refused", shared)
+		frappe.local.nova_text = "how many leads today"
+		refused = notes.remember({"note": "GI means Great Indian"})
+		_add(results, "jarvis", "remember refuses when the user did not ask", "error" in refused, "error", refused)
+		frappe.local.nova_text = "remember that GI means the Great Indian warehouse"
+		saved = notes.remember({"note": "GI means the Great Indian warehouse"})
+		_add(results, "jarvis", "remember saves when asked", saved.get("saved"), True, saved)
+		topic = notes.remember({"note": "Stock answers in boxes, not Nos", "topics": "stock"})
+		me = {"user": user}
+		_add(results, "jarvis", "own note reaches this user's prompt", "Great Indian warehouse" in notes.prompt(me, "sales in GI"), True, notes.prompt(me, "sales in GI"))
+		_add(results, "jarvis", "topic note stays out of other questions", topic.get("saved") and "boxes" not in notes.prompt(me, "sales today"), True, notes.prompt(me, "sales today"))
+		_add(results, "jarvis", "topic note joins a matching question", "boxes" in notes.prompt(me, "stock of sand"), True, notes.prompt(me, "stock of sand"))
+		frappe.set_user("Administrator")
+		_add(results, "jarvis", "another user's notes stay private", "Great Indian warehouse" not in notes.prompt({"user": "Administrator"}, "sales in GI"), True, "")
+		frappe.set_user(user)
+		frappe.local.nova_text = "forget the GI note"
+		gone = notes.remember({"note": "GI Great Indian", "forget": True})
+		_add(results, "jarvis", "forget switches the note off", gone.get("forgotten") and "Great Indian warehouse" not in notes.prompt(me, "sales in GI"), True, gone)
+		frappe.local.nova_unattended = True
+		blocked = [tools.run(name, args) for name, args in (("remember", {"note": "x"}), ("ask_user", {"question": "which?"}), ("schedule_question", {"question": "x", "frequency": "Daily"}))]
+		frappe.local.nova_unattended = False
+		_add(results, "jarvis", "scheduled runs cannot save, ask or schedule", all("error" in row for row in blocked), "errors", blocked)
+		lead = frappe.get_list("Lead", pluck="name", limit_page_length=1) if frappe.has_permission("Lead", "read") else []
+		if lead:
+			card = actions.propose({"action": "assign", "doctype": "Lead", "name": lead[0], "assign_to": "Administrator", "comment": "Call back"})
+			_add(results, "jarvis", "assign makes a confirm card", card.get("status") == "waiting_for_user" and frappe.local.nova_action["title"].startswith("Assign"), "card", card)
+			wrong = actions.propose({"action": "assign", "doctype": "Lead", "name": lead[0], "assign_to": "zzqq nobody"})
+			_add(results, "jarvis", "assign to an unknown person is refused", "error" in wrong, "error", wrong)
+			flow = actions.propose({"action": "workflow", "doctype": "Lead", "name": lead[0], "workflow_action": "Approve"})
+			_add(results, "jarvis", "workflow action without a workflow is refused", "error" in flow, "error", flow)
+			status = records.workflow_status({"doctype": "Lead", "name": lead[0]})
+			_add(results, "jarvis", "workflow_status says when there is no workflow", status.get("workflow") is None and status.get("docstatus") == "Draft", None, status)
+	frappe.set_user("Administrator")
+	at = datetime(2026, 11, 4, 10, 0)
+	for values, expected in (({"frequency": "Daily", "at_time": "09:00:00"}, datetime(2026, 11, 5, 9, 0)), ({"frequency": "Daily", "at_time": "11:30:00"}, datetime(2026, 11, 4, 11, 30)),
+			({"frequency": "Weekly", "weekday": "Monday", "at_time": "09:00:00"}, datetime(2026, 11, 9, 9, 0)), ({"frequency": "Monthly", "day_of_month": 31, "at_time": "09:00:00"}, datetime(2026, 11, 30, 9, 0)),
+			({"frequency": "Monthly", "day_of_month": 1, "at_time": "09:00:00"}, datetime(2026, 12, 1, 9, 0))):
+		got = schedules.next_run(frappe._dict(values), at)
+		_add(results, "jarvis", f"next run {values}", got == expected, expected, got)
+	frappe.local.nova_unattended = False
+	card = schedules.propose({"question": "Sales this week by customer", "frequency": "Weekly", "weekday": "Friday", "time": "17:30"})
+	store = frappe.cache.get_value(actions.KEY + frappe.local.nova_action["id"]) if card.get("status") == "waiting_for_user" else None
+	_add(results, "jarvis", "schedule_question makes a confirm card", bool(store), "card", card)
+	if store:
+		name, verb = actions.carry_out(actions.take(store["id"]))
+		doc = frappe.get_doc("AI Schedule", name)
+		_add(results, "jarvis", "confirmed schedule is saved with its next run", verb == "Scheduled" and doc.next_run and frappe.utils.get_datetime(doc.next_run).strftime("%A %H:%M") == "Friday 17:30", "Friday 17:30", doc.next_run)
+	linked = agent.polish("Cash (`Account/Cash In Hand - SR`) and `Lead/NOPE-1`") if frappe.db.exists("Account", "Cash In Hand - SR") else "[[Account/Cash In Hand - SR|x]] `Lead/NOPE-1`"
+	_add(results, "jarvis", "a record written in backticks becomes a link", "[[Account/Cash In Hand - SR|" in linked and "`Lead/NOPE-1`" in linked, True, linked)
+	page = schedules.html("**12** leads\n- [[Lead/LEAD-1|Ravi]]\n- second", {"columns": ["name"], "rows": [{"name": "<b>x</b>"}], "total": 1})
+	_add(results, "jarvis", "notification text keeps links and escapes values", '<a href="/app/lead/LEAD-1">Ravi</a>' in page and "<b>12</b>" in page and "&lt;b&gt;x" in page, True, page)
+	if erp.available():
+		from erpnext.accounts.utils import get_balance_on
+		got = tools.run("account_balance", {"account": "Cash In Hand"})
+		row = (got.get("accounts") or [{}])[0]
+		real = flt(get_balance_on(account=row.get("account"), date=frappe.utils.nowdate(), company=row.get("company")), 2) if row else None
+		_add(results, "jarvis", "account_balance equals the ledger", row and row["balance"] == real, real, got)
+	current = provider.settings()
+	before, used = current.get("daily_question_limit"), chat._used_today
+	try:
+		current.daily_question_limit = 3
+		chat._used_today = lambda name: 3
+		reply = chat._think("total sales this year", [], chat._me(), None, 0)
+		_add(results, "jarvis", "daily limit stops the AI", "today's 3 AI questions" in reply["answer"], "limit text", reply["answer"])
+		chat._used_today = lambda name: 2
+		_add(results, "jarvis", "under the limit the AI is used", not chat._over_limit(chat._me()), 0, chat._over_limit(chat._me()))
+	finally:
+		current.daily_question_limit = before
+		chat._used_today = used
+	for text in ("Total sales this month by customer", "Total sales this month by customer", "and last month?"):
+		frappe.get_doc({"doctype": "AI Question", "asked_on": frappe.utils.now_datetime(), "user": "Administrator", "question": text, "answer": "x", "source": "AI", "outcome": "answered"}).insert(ignore_permissions=True)
+	own = chat._own_starters()
+	_add(results, "jarvis", "starters come from the user's own good questions", own and own[0] == "Total sales this month by customer" and "and last month?" not in own, "own first", own)
+	log = frappe.get_doc({"doctype": "AI Question", "asked_on": frappe.utils.now_datetime(), "user": "Administrator", "question": "users", "answer": "x", "source": "SQL", "outcome": "answered",
+		"result_query": frappe.as_json({"type": "sql", "sql": "SELECT `name`, `full_name` FROM `User` LIMIT 3"})}).insert(ignore_permissions=True)
+	chat.export(log.name, "xlsx")
+	_add(results, "jarvis", "Excel download is a real xlsx", bytes(frappe.response.get("filecontent") or b"")[:2] == b"PK" and frappe.response.get("filename", "").endswith(".xlsx"), "PK", frappe.response.get("filename"))
+	frappe.response.pop("filecontent", None)
+	frappe.response.pop("type", None)
+	frappe.response.pop("filename", None)
+
 def run_all():
 	results = []
 	_quota_checks(results)
+	_jarvis_checks(results, _restricted())
 	_validation_checks(results)
 	_memory_checks(results, _restricted())
 	_custom_tool_checks(results, _restricted())
@@ -610,6 +707,8 @@ def run_all():
 			_sql_checks(results, user)
 	frappe.set_user("Administrator")
 	frappe.db.rollback()
+	from nova.assistant import notes
+	notes.clear()
 	for row in results:
 		if not row["ok"]:
 			print("FAIL", row["kind"], "|", row["name"], f"| expected {row['expected']} got {row['got']}")

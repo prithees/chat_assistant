@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, getdate, nowdate
 
-from nova.assistant import actions, catalog, erp, extensions, figures, guard, knowledge, people, quality, records, reports, sql
+from nova.assistant import actions, catalog, erp, extensions, figures, guard, knowledge, notes, people, quality, records, reports, schedules, sql
 
 LIMIT = 20
 FIT = 24000
@@ -13,12 +13,14 @@ TABLE_ROWS = 100
 TABLE_PREVIEW = 15
 CHART_ROWS = 20
 SMALL_RESULT = 10
-KEEPS_TABLE = {"calculate", "open_view", "print_link", "ask_user"}
+KEEPS_TABLE = {"calculate", "open_view", "print_link", "ask_user", "remember", "schedule_question"}
 STEPS = {"find_tables": "Finding the right data", "run_sql": "Reading records", "run_report": "Running the report", "get_record": "Reading the record", "list_records": "Reading records",
 	"aggregate": "Adding up the figures", "search_text": "Searching notes and comments", "search_docs": "Searching company documents", "propose_action": "Preparing the change", "ask_user": "Checking with you",
 	"calculate": "Working out the figures", "compare_periods": "Comparing periods", "record_history": "Reading the change history", "linked_records": "Finding linked records",
 	"my_day": "Gathering your day", "why_no_access": "Checking permissions", "find_duplicates": "Looking for duplicates", "missing_data": "Looking for empty fields", "open_view": "Preparing a link", "print_link": "Preparing the PDF", "match_name": "Looking for similar names", "stock_level": "Reading the stock ledger", "party_summary": "Reading the account",
-	"person_activity": "Gathering their activity", "navigate": "Finding the page"}
+	"person_activity": "Gathering their activity", "navigate": "Finding the page", "remember": "Saving your note", "workflow_status": "Checking the approval flow",
+	"account_balance": "Reading the account balance", "schedule_question": "Preparing the schedule"}
+UNATTENDED = {"remember", "propose_action", "schedule_question", "ask_user"}
 PERIOD = {"type": "string", "enum": ["today", "yesterday", "tomorrow", "week", "month", "last_30_days"]}
 COUNT_WORDS = ("count|how|many|number|of|no|total|the|a|an|are|is|there|do|we|have|in|all|records?|created|added|made|new|today|yesterday|tomorrow|"
 	"this|last|week|month|30|days|so|far|please|pls|me|tell|show|give|what|whats|the")
@@ -336,8 +338,10 @@ TOOLS = [
 		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
 	{"name": "ask_user", "description": "Ask the user one short question and stop. Give options when the choices are known.",
 		"input_schema": {"type": "object", "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}, "required": ["question"]}},
-	{"name": "propose_action", "description": "Prepare a change for the user to confirm: action create (doctype, values), update (doctype, name, values) or comment (doctype, name, comment). Nothing is saved until the user confirms.",
-		"input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "comment"]}, "doctype": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"}, "comment": {"type": "string"}}, "required": ["action", "doctype"]}},
+	{"name": "propose_action", "description": "Prepare a change for the user to confirm: action create (doctype, values), update (doctype, name, values), comment (doctype, name, comment), workflow (doctype, name, workflow_action such as Approve) "
+		"or assign (doctype, name, assign_to user or full name, optional comment and date). Nothing is saved until the user confirms.",
+		"input_schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "comment", "workflow", "assign"]}, "doctype": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"},
+			"comment": {"type": "string"}, "workflow_action": {"type": "string"}, "assign_to": {"type": "string"}, "date": {"type": "string"}}, "required": ["action", "doctype"]}},
 ]
 RECORD = {"type": "object", "properties": {"doctype": {"type": "string"}, "name": {"type": "string"}}, "required": ["doctype", "name"]}
 TOOLS += [
@@ -375,12 +379,21 @@ TOOLS += [
 		"input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "label": {"type": "string"}, "exact": {"type": "boolean"}}, "required": ["text"]}},
 	{"name": "print_link", "description": "Show the user a button to download a record as PDF.",
 		"input_schema": {"type": "object", "properties": {"doctype": {"type": "string"}, "name": {"type": "string"}, "print_format": {"type": "string"}, "label": {"type": "string"}}, "required": ["doctype", "name"]}},
+	{"name": "remember", "description": "Save a short note for this user that NOVA follows in later chats (a term, a preference, a default), or switch one off with forget. Only when the user asks you to remember or forget something.",
+		"input_schema": {"type": "object", "properties": {"note": {"type": "string"}, "topics": {"type": "string"}, "forget": {"type": "boolean"}}, "required": ["note"]}},
+	{"name": "workflow_status", "description": "The approval workflow of one record: its current state, since when, what this user can do now and who else can act on it.", "input_schema": RECORD},
+	{"name": "account_balance", "description": "Balance of ledger accounts such as bank, cash, a loan or an expense account as of a date. Give account words.",
+		"input_schema": {"type": "object", "properties": {"account": {"type": "string"}, "as_of": {"type": "string"}, "company": {"type": "string"}}, "required": ["account"]}},
+	{"name": "schedule_question", "description": "Prepare a question to be asked again on a schedule, with the answer sent to the user as a notification. The user confirms it on a card.",
+		"input_schema": {"type": "object", "properties": {"question": {"type": "string"}, "frequency": {"type": "string", "enum": ["Daily", "Weekly", "Monthly"]}, "time": {"type": "string"},
+			"weekday": {"type": "string", "enum": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]}, "day_of_month": {"type": "integer"}}, "required": ["question", "frequency"]}},
 ]
 RUN = {"find_tables": tool_find, "run_sql": tool_sql, "run_report": tool_report, "get_record": tool_get, "list_records": tool_list, "aggregate": tool_aggregate,
 	"search_text": knowledge.search_text, "search_docs": knowledge.search_docs, "ask_user": tool_ask, "propose_action": actions.propose,
 	"calculate": figures.calculate, "compare_periods": figures.compare_periods, "record_history": records.record_history, "linked_records": records.linked_records, "my_day": people.my_day,
 	"why_no_access": people.why_no_access, "find_duplicates": quality.find_duplicates, "missing_data": quality.missing_data, "open_view": records.open_view, "print_link": records.print_link, "match_name": records.match_name,
-	"stock_level": erp.stock_level, "party_summary": erp.party_summary, "person_activity": people.person_activity, "navigate": records.navigate}
+	"stock_level": erp.stock_level, "party_summary": erp.party_summary, "person_activity": people.person_activity, "navigate": records.navigate,
+	"remember": notes.remember, "workflow_status": records.workflow_status, "account_balance": erp.account_balance, "schedule_question": schedules.propose}
 
 
 def schema(name):
@@ -408,6 +421,8 @@ def run(name, args):
 	spec = schema(name)
 	if spec is None:
 		return {"error": _("There is no tool called {0}.").format(name)}
+	if getattr(frappe.local, "nova_unattended", False) and name in UNATTENDED:
+		return {"error": _("This question runs on a schedule and nobody is there to answer or confirm. Answer with what the tools give and say what is unclear.")}
 	try:
 		args, missing = guard.arguments(spec, args)
 		if missing:

@@ -7,6 +7,7 @@ A chat assistant for Frappe / ERPNext sites. It answers from the site's own data
 1. `bench get-app` / copy this folder into `apps/`, then `bench --site <site> install-app nova`.
 2. Open **AI Settings**: pick the provider (Anthropic, or any OpenAI compatible API such as Gemini), the API base, key and model (a comma list tries the next model when one is busy).
 3. Optional: **Hide On Pages** lists desk routes (one per line) where the chat button stays hidden.
+4. Optional: **AI Questions Per User Per Day** caps how many questions each user sends to the AI a day (0 = no limit). Quick answers that need no AI still work after the cap.
 
 Every question is logged in **AI Question** (System Manager).
 
@@ -21,7 +22,8 @@ An AI agent picks from these tools and can use several for one question. Every t
 - `search_text`: comments, emails, long notes and file names; inside attached files when a record is named.
 - `search_docs`: the company's own documents, kept in **AI Document**. Attach a file (PDF with real text, Word, Excel, text) or paste the text. Everyone can read them by default; change that in Role Permission Manager.
 - `ask_user`: asks a clarifying question.
-- `propose_action`: shows a confirm card to create or update a record or add a comment. Nothing is saved until the user confirms. Submit, cancel and delete are not possible.
+- `propose_action`: shows a confirm card to create or update a record, add a comment, apply a workflow action (Approve, Reject…) or assign a record to someone. Nothing is saved until the user confirms. Submit, cancel and delete are not possible except through a workflow action the record's workflow allows.
+- `workflow_status`: a record's approval state, since when, what the user can do now and who else can act.
 - `calculate`, `compare_periods`: every worked-out figure and period comparison is computed by the server, not the AI.
 - `record_history`, `linked_records`: who changed what on a record, and what was made from it.
 - `my_day`: the user's tasks, events, reminders, notifications and approvals.
@@ -31,7 +33,9 @@ An AI agent picks from these tools and can use several for one question. Every t
 - `open_view`, `print_link`: buttons that open a list, record, new form or report, or download a PDF. A question that starts with "open" opens it straight away.
 - `navigate`: opens a settings page, report, page or workspace by its name.
 - `person_activity`: what one person created, changed and closed in a period, with records linked to them as an employee. Counts only cover what the asker can see.
-- `stock_level`, `party_summary` (ERPNext only): stock on hand from the stock ledger with units kept apart, and one customer's or supplier's balance per company, invoices, orders and payments.
+- `stock_level`, `party_summary`, `account_balance` (ERPNext only): stock on hand from the stock ledger with units kept apart; one customer's or supplier's balance per company, invoices, orders and payments; the balance of any ledger account such as bank or cash.
+- `remember`: saves a note for the user when they ask NOVA to remember something, and switches it off when they ask it to forget.
+- `schedule_question`: sets up a scheduled question from the chat, on a confirm card.
 
 Each question is offered only the tools it is likely to need (`assistant/choose.py`); the core lookup tools are always offered.
 
@@ -67,6 +71,18 @@ After every answer drawn from the data, NOVA saves the question and the lookups 
 - Thumbs up marks a memory **Approved**: it is preferred and never overwritten.
 - Thumbs down marks it **Rejected**: it is never used, and that question is not learned again.
 - System Managers can review, edit or reject memories in the AI Memory list.
+
+## Notes
+
+**AI Note** holds short facts and rules NOVA follows: terms ("GI means the Great Indian warehouse"), defaults, how the business works.
+
+- **Applies To**: User (that person only), Role or Everyone. Anyone can keep notes for themselves; notes for a role or everyone need full write permission on AI Note (System Manager by default).
+- **Topics**: optional comma list; the note is only used when the question mentions one of them.
+- Notes guide how a question is read; figures still come only from the data.
+
+## Scheduled questions
+
+**AI Schedule** asks a question daily, weekly or monthly at a set time, as the user who made it, and sends the answer as a notification (and email, if the user's notification settings allow it). A scheduled run cannot save notes, propose changes or ask anything back. Each user can have 10 active schedules. The chat also sets one up from "send me … every Monday at 9".
 
 ## Answer tests
 

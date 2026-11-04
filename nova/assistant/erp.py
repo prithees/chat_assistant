@@ -155,3 +155,47 @@ def party_summary(args):
 			"latest": [{**dict(row), "direction": _("received from them") if row.payment_type == "Receive" else _("paid to them") if row.payment_type == "Pay" else row.payment_type} for row in payments[:SHOWN]]}
 	out["note"] = "Use the ledger meaning as written; it already says who owes whom. Name the company when there is more than one."
 	return out
+
+
+def _accounts(text, company):
+	if frappe.db.exists("Account", text):
+		return [text]
+	words = _words(text)
+	if not words:
+		return []
+	filters = [["Account", "account_name", "like", f"%{word}%"] for word in words]
+	if company:
+		filters.append(["Account", "company", "=", company])
+	found = frappe.get_list("Account", filters=filters + [["Account", "disabled", "=", 0]], pluck="name", order_by="lft asc", limit_page_length=9)
+	if not found:
+		found = frappe.get_list("Account", filters=[["Account", "account_type", "like", f"%{words[0]}%"], ["Account", "disabled", "=", 0]] + ([["Account", "company", "=", company]] if company else []),
+			pluck="name", order_by="lft asc", limit_page_length=9)
+	return found
+
+
+def account_balance(args):
+	if not frappe.has_permission("GL Entry", "read") or not frappe.has_permission("Account", "read"):
+		return {"error": _("Account balances are not visible to you.")}
+	from erpnext.accounts.utils import get_balance_on
+	day = guard.date(args.get("as_of"), _("Date")) or nowdate()
+	company = cstr(args.get("company")).strip() or None
+	found = _accounts(cstr(args.get("account")).strip(), company)
+	if not found:
+		return {"error": _("No account called {0}.").format(args.get("account") or ""), "hint": "Try match_name with doctypes ['Account']."}
+	rows = []
+	for name in found[:8]:
+		if not frappe.has_permission("Account", "read", doc=name):
+			continue
+		account = frappe.db.get_value("Account", name, ["company", "root_type", "account_type", "is_group", "account_currency"], as_dict=True)
+		try:
+			value = flt(get_balance_on(account=name, date=day, company=account.company), 2)
+		except Exception:
+			frappe.local.message_log = []
+			continue
+		side = _("debit") if value > 0 else _("credit") if value < 0 else ""
+		rows.append({"account": name, "company": account.company, "type": account.account_type or account.root_type, "group": bool(account.is_group), "currency": account.account_currency,
+			"balance": value, "meaning": _("{0} balance of {1}").format(side, abs(value)) if side else _("no balance")})
+	if not rows:
+		return {"error": _("Those accounts are not visible to you.")}
+	return {"as_of": day, "accounts": rows, "more": len(found) > 8,
+		"note": "balance is debit minus credit. For bank, cash and other assets a debit balance is money held; for loans, payables and other liabilities a credit balance is money owed. A group account includes all accounts under it."}

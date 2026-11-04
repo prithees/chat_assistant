@@ -412,3 +412,36 @@ def navigate(args):
 	if close:
 		return {"error": _("Several match. Ask which one."), "matches": [{"label": row[1], "kind": row[3]} for row in [best] + close]}
 	return {**_add_link({"kind": "route", "route": best[2], "label": cstr(args.get("label")).strip()[:60] or _("Open {0}").format(best[1])}), "opened": best[1], "kind": best[3]}
+
+
+def workflow_status(args):
+	from frappe.model.workflow import get_transitions, get_workflow_name
+	doctype, name = args.get("doctype"), str(args.get("name") or "").strip()
+	if not doctype or doctype not in catalog.parents():
+		return {"error": _("{0} is not a document type on this site.").format(doctype)}
+	if not name or not frappe.db.exists(doctype, name):
+		return {"error": _("No {0} called {1}.").format(doctype, name)}
+	if not frappe.has_permission(doctype, "read", doc=name):
+		return {"error": _("{0} {1} is not visible to you.").format(doctype, name)}
+	workflow = get_workflow_name(doctype)
+	doc = frappe.get_doc(doctype, name)
+	status = {0: "Draft", 1: "Submitted", 2: "Cancelled"}[doc.docstatus]
+	if not workflow:
+		return {"doctype": doctype, "name": name, "workflow": None, "docstatus": status, "status": doc.get("status"), "note": "This document type has no approval workflow."}
+	flow = frappe.get_doc("Workflow", workflow)
+	field = flow.workflow_state_field or "workflow_state"
+	state = doc.get(field)
+	mine = [{"action": row.get("action"), "next_state": row.get("next_state")} for row in get_transitions(doc)]
+	people = frappe.has_permission("User", "read")
+	waiting = []
+	for row in flow.transitions:
+		if row.state != state:
+			continue
+		entry = {"action": row.action, "next_state": row.next_state, "role": row.allowed}
+		if people:
+			users = frappe.get_all("Has Role", filters={"role": row.allowed, "parenttype": "User"}, pluck="parent", limit_page_length=50)
+			entry["users"] = frappe.get_all("User", filters={"name": ("in", users or [""]), "enabled": 1, "user_type": "System User"}, pluck="full_name", limit_page_length=6)
+		waiting.append(entry)
+	since = frappe.get_all("Version", filters={"ref_doctype": doctype, "docname": name, "data": ("like", f'%"{field}"%')}, fields=["creation", "owner"], order_by="creation desc", limit_page_length=1)
+	return {"doctype": doctype, "name": name, "workflow": workflow, "state": state, "docstatus": status, "in_state_since": since[0].creation if since else doc.modified,
+		"you_can": mine, "who_can_act": waiting, "note": "you_can lists what this user may do now; propose_action with action workflow does one of them." if mine else "This user cannot move it on from here."}

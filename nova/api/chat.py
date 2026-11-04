@@ -5,7 +5,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import flt, format_datetime, get_fullname, now_datetime
+from frappe.utils import add_days, cint, flt, format_datetime, get_fullname, now_datetime, nowdate
 
 from nova.assistant import actions, agent, extensions, guard, memory, provider, reports, sql, tools
 
@@ -18,6 +18,8 @@ JOB = "nova:job:"
 JOB_LIFE = 900
 EXPORT_LIMIT = 5000
 CSV_RISK = ("=", "+", "-", "@", "\t", "\r")
+OWN_STARTERS = 4
+FOLLOW_UP = re.compile(r"^\s*(and|what about|how about|same|also|then|ok|yes|no|this|that|it|them)\b", re.I)
 
 
 def _company():
@@ -139,7 +141,21 @@ def _reset():
 		setattr(frappe.local, name, None)
 
 
+def _used_today(user):
+	return frappe.db.count("AI Question", {"user": user, "asked_on": (">=", nowdate()), "source": ("in", ["AI", "SQL"])})
+
+
+def _over_limit(me):
+	limit = cint(provider.settings().get("daily_question_limit"))
+	return limit if limit and _used_today(me["user"]) >= limit else 0
+
+
 def _think(text, rows, me, context, started):
+	limit = _over_limit(me) if provider.key() else 0
+	if limit:
+		quick = _fallback(text)
+		note = _("You have used today's {0} AI questions. Quick answers still work; the AI answers again tomorrow.").format(limit)
+		return _reply(text, quick + "\n\n" + note if quick else note, "rules", started, "answered" if quick else "failed")
 	if provider.key() and provider.down():
 		quick = _fallback(text)
 		busy = _busy(me)
@@ -246,7 +262,14 @@ def confirm(ticket):
 	log = frappe.cache.get_value("nova:action_log:" + store["id"])
 	if log:
 		frappe.db.set_value("AI Question", log, "action", f"{verb} {store['doctype']} {name}"[:140], update_modified=False)
-	return {"answer": f"{_(verb)} [[{store['doctype']}/{name}|{name}]]."}
+	link = f"[[{store['doctype']}/{name}|{name}]]"
+	if store["action"] == "workflow":
+		return {"answer": _("{0} done on {1}.").format(_(store["workflow_action"]), link) + " " + _("It is now {0}.").format(_(frappe.get_doc(store["doctype"], name).get(frappe.db.get_value("Workflow", {"document_type": store["doctype"], "is_active": 1}, "workflow_state_field") or "workflow_state") or store["next_state"]))}
+	if store["action"] == "assign":
+		return {"answer": _("Assigned {0} to {1}.").format(link, store["full_name"])}
+	if store["action"] == "schedule":
+		return {"answer": _("Scheduled. You will get the answer as a notification; change or stop it in {0}.").format(link)}
+	return {"answer": f"{_(verb)} {link}."}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -262,8 +285,14 @@ def _csv_cell(value):
 	return value
 
 
+def _xlsx_cell(value):
+	if value is None or isinstance(value, (int, float, str)):
+		return _csv_cell(value)
+	return str(value)
+
+
 @frappe.whitelist()
-def export(log):
+def export(log, format="csv"):
 	log = guard.text(log, _("Answer"), 40, required=True)
 	row = frappe.db.get_value("AI Question", log, ["user", "result_query"], as_dict=True)
 	if not row or row.user != frappe.session.user or not row.result_query:
@@ -273,9 +302,16 @@ def export(log):
 		rows = reports.table(query["report"], query.get("filters") or {})[0][:EXPORT_LIMIT]
 	else:
 		rows = sql.run(query["sql"], frappe.session.user, limit=EXPORT_LIMIT)[0]
+	columns = list(rows[0].keys()) if rows else []
+	if format == "xlsx":
+		from frappe.utils.xlsxutils import make_xlsx
+		data = [[column.replace("_", " ").capitalize() for column in columns]] + [[_xlsx_cell(item.get(column)) for column in columns] for item in rows]
+		frappe.response["type"] = "binary"
+		frappe.response["filename"] = f"nova-{log}.xlsx"
+		frappe.response["filecontent"] = make_xlsx(data, "NOVA").getvalue()
+		return
 	buffer = io.StringIO()
 	writer = csv.writer(buffer)
-	columns = list(rows[0].keys()) if rows else []
 	writer.writerow(columns)
 	for item in rows:
 		writer.writerow([_csv_cell(item.get(column)) for column in columns])
@@ -315,4 +351,18 @@ def rate(name, rating):
 @frappe.whitelist()
 def starters():
 	hidden = [line.strip() for line in str(provider.settings().get("hidden_routes") or "").splitlines() if line.strip()]
-	return {"suggest": STARTERS, "smart": bool(provider.key()), "log": bool(frappe.has_permission("AI Question", "read")), "hidden": hidden}
+	return {"suggest": _own_starters() or STARTERS, "smart": bool(provider.key()), "log": bool(frappe.has_permission("AI Question", "read")), "hidden": hidden}
+
+
+def _own_starters():
+	count, last = ({"COUNT": "name", "as": "times"}, {"MAX": "asked_on", "as": "last"}) if cint(frappe.__version__.split(".")[0]) >= 16 else ("count(`name`) as times", "max(`asked_on`) as last")
+	rows = frappe.get_all("AI Question", filters={"user": frappe.session.user, "outcome": "answered", "source": ("in", ["AI", "SQL"]), "rating": ("!=", "Down"), "asked_on": (">=", add_days(nowdate(), -90))},
+		fields=["question", count, last], group_by="question", order_by="times desc, last desc", limit_page_length=30)
+	out = []
+	for row in rows:
+		text = re.sub(r"\s+", " ", row.question or "").strip()
+		if 12 <= len(text) <= 80 and not FOLLOW_UP.match(text) and text.lower() not in {item.lower() for item in out}:
+			out.append(text)
+		if len(out) >= OWN_STARTERS:
+			break
+	return out + [item for item in STARTERS if item not in out][:max(0, OWN_STARTERS - len(out))] if out else []

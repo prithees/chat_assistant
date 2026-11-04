@@ -13,7 +13,7 @@ FLOOR = 0.45
 MAX_STEPS = 3
 STEP_TEXT = 700
 FROM = re.compile(r"(?:FROM|JOIN)\s+`([^`]+)`", re.I)
-SKIP = {"find_tables", "match_name", "ask_user", "calculate", "open_view", "navigate", "print_link", "propose_action", "why_no_access", "my_day"}
+SKIP = {"find_tables", "match_name", "ask_user", "calculate", "open_view", "navigate", "print_link", "propose_action", "why_no_access", "my_day", "remember", "schedule_question"}
 STOP = {"the", "and", "for", "are", "was", "with", "that", "this", "from", "have", "has", "not", "you", "how", "what", "when", "who", "why", "can", "our", "any",
 	"show", "give", "tell", "list", "please", "much", "many", "all", "there", "is", "of", "in", "to", "me", "my", "a", "an"}
 

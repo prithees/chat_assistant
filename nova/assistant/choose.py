@@ -17,8 +17,12 @@ GROUPS = (
 	(("open_view", "navigate"), r"\b(open|go to|goto|take me|navigate|show me the|page|settings|form|new)\b"),
 	(("stock_level",), r"stock|inventor|\bqty|quantit|warehouse|store|godown|available|on hand"),
 	(("party_summary",), r"outstanding|\bowe|\bdue\b|balance|receivable|payable|ledger|\bpaid|payment|advance|customer|supplier|vendor|party|credit"),
+	(("account_balance",), r"\bbank|\bcash|account|balance|ledger|\bgl\b|expense|income|loan|capital|tax|\bgst|\btds|fund|petty|deposit|reserve"),
+	(("workflow_status", "propose_action"), r"approv|workflow|reject|pending (with|at|for)|stage|\bstate|next step|who (should|must|will|can|has to)|stuck|waiting|escalat|sign.?off"),
+	(("remember",), r"\bremember|keep in mind|note (that|down|this)|make a note|from now on|\bforget|\balways (use|mean|show|take|treat)"),
+	(("schedule_question",), r"every (day|morning|evening|night|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\bdaily\b|\bweekly\b|\bmonthly\b|schedul|each (day|week|month)|send me .* (at|on|every)"),
 )
-ERP_ONLY = {"stock_level", "party_summary"}
+ERP_ONLY = {"stock_level", "party_summary", "account_balance"}
 
 
 def offered(text, rows, context):

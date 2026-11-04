@@ -14,6 +14,8 @@
   "assistant_input_price",
   "column_break_assistant_cost",
   "assistant_output_price",
+  "limits_section",
+  "daily_question_limit",
   "dock_section",
   "hidden_routes"
  ],
@@ -75,6 +77,17 @@
    "non_negative": 1
   },
   {
+   "fieldname": "limits_section",
+   "fieldtype": "Section Break",
+   "label": "Limits"
+  },
+  {
+   "fieldname": "daily_question_limit",
+   "fieldtype": "Int",
+   "label": "AI Questions Per User Per Day",
+   "non_negative": 1
+  },
+  {
    "fieldname": "dock_section",
    "fieldtype": "Section Break",
    "label": "Chat Button"
@@ -87,7 +100,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-28 16:00:00.000000",
+ "modified": "2026-11-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Assistant",
  "name": "AI Settings",
