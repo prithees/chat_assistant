@@ -629,7 +629,9 @@ def _jarvis_checks(results, user):
 		blocked = [tools.run(name, args) for name, args in (("remember", {"note": "x"}), ("ask_user", {"question": "which?"}), ("schedule_question", {"question": "x", "frequency": "Daily"}))]
 		frappe.local.nova_unattended = False
 		_add(results, "jarvis", "scheduled runs cannot save, ask or schedule", all("error" in row for row in blocked), "errors", blocked)
-		lead = frappe.get_list("Lead", pluck="name", limit_page_length=1) if frappe.has_permission("Lead", "read") else []
+		if not frappe.has_permission("Lead", "read"):
+			frappe.set_user("Administrator")
+		lead = frappe.get_list("Lead", pluck="name", limit_page_length=1)
 		if lead:
 			card = actions.propose({"action": "assign", "doctype": "Lead", "name": lead[0], "assign_to": "Administrator", "comment": "Call back"})
 			_add(results, "jarvis", "assign makes a confirm card", card.get("status") == "waiting_for_user" and frappe.local.nova_action["title"].startswith("Assign"), "card", card)

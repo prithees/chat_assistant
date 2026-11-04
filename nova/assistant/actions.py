@@ -71,7 +71,7 @@ def _card(store):
 	rows = []
 	if store["action"] == "comment":
 		rows.append({"label": _("Comment"), "value": store["comment"]})
-	else:
+	elif store["action"] in ("create", "update"):
 		for field, value in store["values"].items():
 			row = {"label": _(meta.get_label(field)), "value": _show(meta, field, value)}
 			if store["action"] == "update":
