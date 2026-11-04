@@ -3,6 +3,7 @@ import time
 import frappe
 import requests
 from frappe import _
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from nova.assistant import guard
 
@@ -12,6 +13,7 @@ MODEL = "claude-sonnet-5-5"
 HISTORY = 12
 DOWN_KEY = "nova:provider_down"
 DOWN_FOR = 120
+QUOTA_KEY = "nova:quota_until"
 
 
 def settings():
@@ -64,15 +66,32 @@ def _retry_after(reply):
 	try:
 		body = reply.json()
 		error = (body[0] if isinstance(body, list) else body).get("error") or {}
+		daily = False
+		delay = None
 		for detail in error.get("details") or []:
 			if any("PerDay" in str(row.get("quotaId") or "") for row in detail.get("violations") or []):
-				return -1
-			delay = str(detail.get("retryDelay") or "")
-			if delay.endswith("s"):
-				return min(20.0, float(delay[:-1]))
+				daily = True
+			text = str(detail.get("retryDelay") or "")
+			if text.endswith("s"):
+				delay = float(text[:-1])
+		if daily:
+			_daily_limit(delay)
+			return -1
+		if delay is not None:
+			return min(20.0, delay)
 	except Exception:
 		pass
 	return None
+
+
+def _daily_limit(delay):
+	seconds = int(delay or 3600)
+	frappe.cache.set_value(QUOTA_KEY, str(add_to_date(now_datetime(), seconds=seconds)), expires_in_sec=seconds)
+
+
+def quota_until():
+	value = frappe.cache.get_value(QUOTA_KEY)
+	return get_datetime(value) if value else None
 
 
 def _usage(model, data):
@@ -114,7 +133,8 @@ def openai(system, messages, chain=None, tools=None, tool_choice="auto", timeout
 			data = reply.json()
 			_usage(model, data)
 			return data["choices"][0]["message"], model
-	frappe.cache.set_value(DOWN_KEY, 1, expires_in_sec=DOWN_FOR)
+	until = quota_until()
+	frappe.cache.set_value(DOWN_KEY, 1, expires_in_sec=max(DOWN_FOR, int((until - now_datetime()).total_seconds())) if until else DOWN_FOR)
 	last.raise_for_status()
 
 

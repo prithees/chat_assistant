@@ -5,7 +5,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_fullname, now_datetime
+from frappe.utils import flt, format_datetime, get_fullname, now_datetime
 
 from nova.assistant import actions, agent, extensions, guard, memory, provider, reports, sql, tools
 
@@ -142,7 +142,7 @@ def _reset():
 def _think(text, rows, me, context, started):
 	if provider.key() and provider.down():
 		quick = _fallback(text)
-		busy = _("The AI is busy right now. Try again in a minute.")
+		busy = _busy(me)
 		return _reply(text, quick + "\n\n" + busy if quick else busy, "rules", started, "answered" if quick else "failed")
 	if provider.key():
 		try:
@@ -158,6 +158,9 @@ def _think(text, rows, me, context, started):
 			provider.unavailable(error)
 			frappe.log_error(title="NOVA", message=frappe.get_traceback())
 		quick = _fallback(text)
+		if provider.quota_until():
+			busy = _busy(me)
+			return _reply(text, quick + "\n\n" + busy if quick else busy, "rules", started, "answered" if quick else "failed")
 		if quick:
 			return _reply(text, quick + "\n\n" + _("Quick answer: the AI could not answer this right now."), "rules", started)
 		return _reply(text, _("The AI could not answer this right now. Try again in a minute.") + "\n\n" + _help(), "rules", started, "failed")
@@ -168,6 +171,16 @@ def _think(text, rows, me, context, started):
 	if me["admin"]:
 		answer += "\n" + _("For free-form questions, add an API key in AI Settings.")
 	return _reply(text, answer, "rules", started, "failed")
+
+
+def _busy(me):
+	until = provider.quota_until()
+	if not until:
+		return _("The AI is busy right now. Try again in a minute.")
+	text = _("The AI has used up today's limit. It will answer again after {0}.").format(format_datetime(until, "d MMM, h:mm a"))
+	if me["admin"]:
+		text += "\n" + _("The key in AI Settings is on a limited plan; a paid plan or another provider removes this limit.")
+	return text
 
 
 def _worker_free():

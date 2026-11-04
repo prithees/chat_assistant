@@ -575,8 +575,26 @@ def _validation_checks(results):
 		validations.clear()
 
 
+def _quota_checks(results):
+	from nova.assistant import provider
+	saved = frappe.cache.get_value(provider.QUOTA_KEY)
+	try:
+		frappe.cache.delete_value(provider.QUOTA_KEY)
+		me = {**chat._me(), "admin": False}
+		_add(results, "quota", "a short limit says try again in a minute", "minute" in chat._busy(me), "minute", chat._busy(me))
+		provider._daily_limit(3600)
+		text = chat._busy(me)
+		_add(results, "quota", "a daily limit says when the AI is back", "after" in text and "minute" not in text, "after <time>", text)
+		_add(results, "quota", "only admins see the plan note", "AI Settings" not in text and "AI Settings" in chat._busy({**me, "admin": True}), True, "")
+	finally:
+		frappe.cache.delete_value(provider.QUOTA_KEY)
+		if saved:
+			frappe.cache.set_value(provider.QUOTA_KEY, saved, expires_in_sec=max(60, int((frappe.utils.get_datetime(saved) - frappe.utils.now_datetime()).total_seconds())))
+
+
 def run_all():
 	results = []
+	_quota_checks(results)
 	_validation_checks(results)
 	_memory_checks(results, _restricted())
 	_custom_tool_checks(results, _restricted())
