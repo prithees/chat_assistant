@@ -5,7 +5,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, format_datetime, get_fullname, now_datetime, nowdate
+from frappe.utils import add_days, cint, cstr, flt, format_datetime, get_fullname, now_datetime, nowdate, strip_html_tags
 
 from nova.assistant import actions, agent, extensions, guard, memory, provider, reports, sql, tools
 
@@ -255,10 +255,25 @@ def result(ticket):
 	return {"done": True, "reply": job["reply"]}
 
 
+def _message(row):
+	if isinstance(row, dict):
+		return row.get("message")
+	if isinstance(row, str) and row.startswith("{"):
+		return frappe.parse_json(row).get("message")
+	return row
+
+
 @frappe.whitelist(methods=["POST"])
 def confirm(ticket):
 	store = actions.take(guard.text(ticket, _("Request"), 40, required=True))
-	name, verb = actions.carry_out(store)
+	try:
+		name, verb = actions.carry_out(store)
+	except Exception as error:
+		frappe.db.rollback()
+		said = [strip_html_tags(cstr(_message(row))) for row in (frappe.local.message_log or [])]
+		frappe.local.message_log = []
+		reason = (said[-1] if said else "") or strip_html_tags(cstr(error)) or _("Something on the site refused it.")
+		return {"answer": _("Not saved: {0}").format(reason) + "\n" + _("Tell me the missing details and I will prepare it again."), "failed": True}
 	log = frappe.cache.get_value("nova:action_log:" + store["id"])
 	if log:
 		frappe.db.set_value("AI Question", log, "action", f"{verb} {store['doctype']} {name}"[:140], update_modified=False)

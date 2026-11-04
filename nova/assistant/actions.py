@@ -89,6 +89,16 @@ def _card(store):
 	return {"id": store["id"], "title": title, "rows": rows, "state": "open"}
 
 
+def _rules_say(doctype, values, name=None):
+	from nova.assistant import validations
+	doc = frappe.get_doc(doctype, name) if name else frappe.new_doc(doctype)
+	doc.update(values)
+	found = validations.broken(doc)
+	if found:
+		return {"error": _("This site's rules would block it: {0}").format(" ".join(found)), "next": "Ask the user for what the rule needs with ask_user, then propose again. Never make up a value."}
+	return None
+
+
 def keep(store):
 	store["id"] = frappe.generate_hash(length=16)
 	store["user"] = frappe.session.user
@@ -136,7 +146,7 @@ def propose(args):
 		missing = _missing(meta, values)
 		if missing:
 			return {"error": _("Ask the user for these with ask_user. Never make up a value."), "missing": missing}
-		problem = _invented(meta, values)
+		problem = _invented(meta, values) or _rules_say(doctype, values)
 		if problem:
 			return problem
 		return keep({"action": "create", "doctype": doctype, "name": None, "values": values})
@@ -170,7 +180,7 @@ def propose(args):
 			return {"error": _("You cannot change {0}.").format(meta.get_label(field))}
 	if not values:
 		return {"error": _("Give the values to change.")}
-	problem = _invented(meta, values)
+	problem = _invented(meta, values) or _rules_say(doctype, values, name)
 	if problem:
 		return problem
 	return keep({"action": "update", "doctype": doctype, "name": name, "values": values, "old": {field: cstr(doc.get(field)) for field in values}})

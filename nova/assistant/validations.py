@@ -84,6 +84,19 @@ def _run(doc, event):
 			frappe.throw(cstr(rule["message"]) or _("This is not allowed."), title=_("Not allowed"))
 
 
+def broken(doc, event="Save"):
+	out = []
+	for rule in _rules().get(doc.doctype) or []:
+		if rule["event"] != event or not rule["condition"]:
+			continue
+		try:
+			if evaluate(rule["condition"], doc):
+				out.append(cstr(rule["message"]) or _("This is not allowed."))
+		except Exception:
+			frappe.local.message_log = []
+	return out
+
+
 def on_validate(doc, method=None):
 	_run(doc, "Save")
 
@@ -139,6 +152,8 @@ NEEDED = re.compile(r"\b(needed|need|required|require|mandatory|compulsory|must 
 DIGITS = re.compile(r"\b(\d{1,2})\s*digits?\b")
 PAST = re.compile(r"\b((cannot|can'?t|must not|should not) be (in the )?past|no(t)? (a )?past|past dates?)\b")
 POSITIVE = re.compile(r"\b(positive|(greater|more|bigger|higher) than (0|zero)|above (0|zero)|not (be )?(0|zero)|non.?zero)\b")
+FILLER = {"the", "a", "an", "is", "are", "be", "must", "should", "shall", "always", "field", "value", "every", "each", "all", "any", "of", "in", "on", "it", "its", "has", "have", "to", "given", "filled", "entered",
+	"set", "exactly", "only", "number", "no", "and", "date", "amount", "this", "record", "records", "document", "documents", "please", "new", "never", "not", "cannot", "can't", "cant"}
 CONDITIONAL = re.compile(r"\b(if|when|unless|only|except|either|or|after|before|while|than (\d|[a-z]+ [a-z]+)|between)\b")
 DATES = {"Date", "Datetime"}
 NUMBERS = {"Int", "Float", "Currency", "Percent"}
@@ -156,7 +171,21 @@ def _field_in(meta, low):
 				found.append((len(name) + (0.5 if name == own else 0), df))
 	found.sort(key=lambda row: -row[0])
 	best = [df for size, df in found if size == found[0][0]] if found else []
-	return best[0] if len({df.fieldname for df in best}) == 1 else None
+	return (best[0], _phrases(best[0])) if len({df.fieldname for df in best}) == 1 else (None, [])
+
+
+def _phrases(df):
+	label = re.sub(r"\bnumber\b", "no", cstr(df.label).lower().strip().replace("no.", "no"))
+	return [label, df.fieldname.replace("_", " ")]
+
+
+def _left(low, phrases, pattern, doctype):
+	text = re.sub(r"\bnumber\b", "no", re.sub(r"\bno\.", "no", low))
+	for phrase in phrases + [doctype.lower()]:
+		text = re.sub(rf"\b{re.escape(phrase)}s?\b", " ", text)
+	text = pattern.sub(" ", text)
+	words = [word for word in re.findall(r"[a-z']+", text) if word not in FILLER and not word.isdigit()]
+	return words
 
 
 def quick(doctype, rule):
@@ -164,32 +193,41 @@ def quick(doctype, rule):
 	if CONDITIONAL.search(low.replace("greater than", "").replace("more than", "")):
 		return None
 	meta = frappe.get_meta(doctype)
-	df = _field_in(meta, low)
+	df, phrases = _field_in(meta, low)
 	if not df:
 		return None
 	field, label = df.fieldname, _(df.label or df.fieldname)
 	number = DIGITS.search(low)
-	if number and df.fieldtype in ("Data", "Phone", "Int", "Small Text"):
+	if number and df.fieldtype in ("Data", "Phone", "Int", "Small Text") and not _left(low, phrases, DIGITS, doctype):
 		size = cint(number.group(1))
 		return {"condition": f"bool(doc.{field}) and len(digits(doc.{field})) != {size}", "message": _("{0} must be exactly {1} digits.").format(label, size), "event": "Save"}
-	if PAST.search(low) and df.fieldtype in DATES:
+	if PAST.search(low) and df.fieldtype in DATES and not _left(low, phrases, PAST, doctype):
 		return {"condition": f"bool(doc.{field}) and getdate(doc.{field}) < getdate(today())", "message": _("{0} cannot be in the past.").format(label), "event": "Save"}
-	if POSITIVE.search(low) and df.fieldtype in NUMBERS:
+	if POSITIVE.search(low) and df.fieldtype in NUMBERS and not _left(low, phrases, POSITIVE, doctype):
 		return {"condition": f"flt(doc.{field}) <= 0", "message": _("{0} must be more than zero.").format(label), "event": "Save"}
-	if NEEDED.search(low) and not number:
+	if NEEDED.search(low) and not number and not _left(low, phrases, NEEDED, doctype):
 		return {"condition": f"not doc.{field}", "message": _("{0} is required.").format(label), "event": "Save"}
 	return None
 
 
 def write(doctype, rule):
-	from nova.assistant import guard, provider
+	from nova.assistant import guard
 	if not frappe.db.exists("DocType", doctype):
 		frappe.throw(_("{0} is not a document type.").format(doctype))
 	found = quick(doctype, rule)
 	if found:
 		compile_check(found["condition"], doctype)
 		return found
+	before = getattr(frappe.local, "chat_deadline", None)
 	guard.start(WRITE_SECONDS)
+	try:
+		return _ask(doctype, rule)
+	finally:
+		frappe.local.chat_deadline = before
+
+
+def _ask(doctype, rule):
+	from nova.assistant import guard, provider
 	if not provider.key():
 		frappe.throw(_("Add an API key in AI Settings first."))
 	meta = frappe.get_meta(doctype)
@@ -238,13 +276,9 @@ def validate_rule(doc):
 	if doc.event == "Submit" and not frappe.get_meta(doc.reference_doctype).is_submittable:
 		frappe.throw(_("{0} is not submitted, so pick Save.").format(doc.reference_doctype))
 	if doc.rule and not doc.condition and doc.reference_doctype:
-		try:
-			found = write(doc.reference_doctype, doc.rule)
+		found = quick(doc.reference_doctype, doc.rule)
+		if found:
 			doc.condition, doc.message = found["condition"], doc.message or found["message"]
-			if found.get("event") and not doc.get_doc_before_save():
-				doc.event = found["event"]
-		except Exception:
-			frappe.local.message_log = []
 	if doc.enabled and not (doc.condition and doc.message):
 		frappe.throw(_("Write the check and its message before enabling the rule."))
 	if doc.condition:

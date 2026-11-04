@@ -352,8 +352,8 @@ export default {
 			row.action.busy = true;
 			try {
 				const data = await frappe.xcall(yes ? "nova.api.chat.confirm" : "nova.api.chat.decline", { ticket: row.action.id });
-				row.action.state = yes ? "done" : "declined";
-				this.messages.push({ role: "bot", text: data.answer, at: Date.now() });
+				row.action.state = data.failed ? "failed" : yes ? "done" : "declined";
+				this.messages.push({ role: "bot", text: data.answer, at: Date.now(), error: Boolean(data.failed) });
 			} catch (error) {
 				row.action.state = "failed";
 				this.messages.push({ role: "bot", text: serverMessage(error) || __("That could not be saved."), at: Date.now(), error: true });
