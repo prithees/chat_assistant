@@ -1,0 +1,191 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "hash",
+ "creation": "2026-11-09 21:08:17.624759",
+ "description": "Does something on its own when a record is created, saved, submitted or cancelled.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "when_section",
+  "reference_doctype",
+  "event",
+  "column_break_when",
+  "condition",
+  "do_section",
+  "action",
+  "send_to",
+  "users",
+  "column_break_do",
+  "message",
+  "question",
+  "log_section",
+  "last_fired",
+  "last_record",
+  "column_break_log",
+  "fired_count"
+ ],
+ "fields": [
+  {
+   "description": "What this trigger is for, for example: Tell sales when a big order comes in.",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "when_section",
+   "fieldtype": "Section Break",
+   "label": "When"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document Type",
+   "options": "DocType",
+   "reqd": 1
+  },
+  {
+   "default": "Save",
+   "description": "New: once, when the record is created. Save: every save of a draft or plain record. Submit / Cancel: when it is submitted or cancelled.",
+   "fieldname": "event",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Event",
+   "options": "New\nSave\nSubmit\nCancel",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Optional. A one-line condition, true when the trigger should act. Use doc, old (the last saved version, empty for a new record), user, roles, changed(\"field\"), flt, cint, getdate, today(), date_diff, exists, value, count. Example: doc.grand_total > 100000 and changed(\"status\")",
+   "fieldname": "condition",
+   "fieldtype": "Code",
+   "label": "Only When",
+   "options": "Python"
+  },
+  {
+   "fieldname": "do_section",
+   "fieldtype": "Section Break",
+   "label": "Do"
+  },
+  {
+   "default": "Notify",
+   "description": "Notify: a desk notification. Comment: a comment on the record. Assign: assign the record. Ask AI: ask the assistant the question below about the record and notify each person with the answer (uses AI credits every time it fires).",
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Action",
+   "options": "Notify\nComment\nAssign\nAsk AI",
+   "reqd": 1
+  },
+  {
+   "default": "Chosen Users",
+   "depends_on": "eval:doc.action!='Comment'",
+   "fieldname": "send_to",
+   "fieldtype": "Select",
+   "label": "Send To",
+   "options": "Chosen Users\nRecord Owner\nAssigned Users\nRecord Owner and Assigned Users"
+  },
+  {
+   "depends_on": "eval:doc.action=='Assign' || (doc.action!='Comment' && doc.send_to=='Chosen Users')",
+   "fieldname": "users",
+   "fieldtype": "Table MultiSelect",
+   "label": "Users",
+   "options": "AI Trigger User"
+  },
+  {
+   "fieldname": "column_break_do",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.action!='Ask AI'",
+   "description": "Text of the notification, comment or assignment. {field} puts in a value of the record, for example: {name} for {customer} is {grand_total}.",
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Message"
+  },
+  {
+   "depends_on": "eval:doc.action=='Ask AI'",
+   "description": "Asked about the record, for example: What else has {customer} ordered this year and do they owe us anything?",
+   "fieldname": "question",
+   "fieldtype": "Small Text",
+   "label": "Question",
+   "mandatory_depends_on": "eval:doc.action=='Ask AI'"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "log_section",
+   "fieldtype": "Section Break",
+   "label": "Last Run"
+  },
+  {
+   "fieldname": "last_fired",
+   "fieldtype": "Datetime",
+   "label": "Last Fired",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_record",
+   "fieldtype": "Dynamic Link",
+   "label": "Last Record",
+   "options": "reference_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_log",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "fired_count",
+   "fieldtype": "Int",
+   "label": "Times Fired",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-11-09 21:08:17.624759",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Trigger",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}

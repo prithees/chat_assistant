@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:profile_name",
+ "creation": "2026-11-27 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "profile_name",
+  "enabled",
+  "use_by_default",
+  "column_break_head",
+  "roles",
+  "tools_section",
+  "prefer_tools",
+  "column_break_tools",
+  "hide_tools",
+  "guide_section",
+  "notes",
+  "column_break_guide",
+  "starters"
+ ],
+ "fields": [
+  {
+   "fieldname": "profile_name",
+   "fieldtype": "Data",
+   "label": "Profile Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "use_by_default",
+   "fieldtype": "Check",
+   "label": "Pick For These Roles",
+   "in_list_view": 1,
+   "description": "Chosen for a person automatically when this is the only such profile that fits their roles. Anyone can still switch in the chat."
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles",
+   "options": "AI Tool Role",
+   "description": "Who may use this profile. Leave empty for everyone."
+  },
+  {
+   "fieldname": "tools_section",
+   "fieldtype": "Section Break",
+   "label": "Tools",
+   "description": "A profile only narrows or steers the assistant: it never gives anyone a tool or a record they could not use anyway."
+  },
+  {
+   "fieldname": "prefer_tools",
+   "fieldtype": "Small Text",
+   "label": "Always Offer",
+   "description": "Tool names, one per line, offered for every question in this profile (for example party_summary). Company AI Tools are offered only to their own roles."
+  },
+  {
+   "fieldname": "column_break_tools",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hide_tools",
+   "fieldtype": "Small Text",
+   "label": "Never Offer",
+   "description": "Tool names, one per line, the assistant may not use in this profile."
+  },
+  {
+   "fieldname": "guide_section",
+   "fieldtype": "Section Break",
+   "label": "Guidance"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes For The AI",
+   "description": "How to answer for this department, for example: say whether figures are submitted only. Notes guide wording; figures still come only from records."
+  },
+  {
+   "fieldname": "column_break_guide",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "starters",
+   "fieldtype": "Small Text",
+   "label": "Starter Questions",
+   "description": "One per line, shown in an empty chat."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-27 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Profile",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "profile_name",
+ "track_changes": 1
+}

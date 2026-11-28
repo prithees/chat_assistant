@@ -1,0 +1,130 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "hash",
+ "creation": "2026-11-12 23:32:25.337989",
+ "description": "An answer pinned to the user's AI Pins workspace; it runs again, as the viewer, each time the workspace opens.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "show_as",
+  "column_break_pin",
+  "user",
+  "source_question",
+  "custom_block",
+  "section_query",
+  "query",
+  "chart"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "default": "Table",
+   "fieldname": "show_as",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Show As",
+   "options": "Table\nChart\nNumber"
+  },
+  {
+   "fieldname": "column_break_pin",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_question",
+   "fieldtype": "Link",
+   "label": "From Question",
+   "options": "AI Question",
+   "read_only": 1
+  },
+  {
+   "fieldname": "custom_block",
+   "fieldtype": "Link",
+   "label": "Workspace Block",
+   "options": "Custom HTML Block",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_query",
+   "fieldtype": "Section Break",
+   "label": "Lookup"
+  },
+  {
+   "fieldname": "query",
+   "fieldtype": "Long Text",
+   "label": "Lookup",
+   "read_only": 1
+  },
+  {
+   "fieldname": "chart",
+   "fieldtype": "Data",
+   "label": "Chart Columns",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-11-12 23:32:25.337989",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Pin",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "if_owner": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

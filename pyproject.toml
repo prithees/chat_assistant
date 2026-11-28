@@ -1,9 +1,9 @@
 [project]
-name = "nova"
+name = "chat_assistant"
 authors = [
     { name = "Thirvusoft", email = "core@thirvusoft.co.in"}
 ]
-description = "NOVA, a chat assistant that answers from the site's own data"
+description = "A chat assistant that answers from the site's own data"
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]

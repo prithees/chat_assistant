@@ -4,7 +4,7 @@ A chat assistant for Frappe / ERPNext sites. It answers from the site's own data
 
 ## Setup
 
-1. `bench get-app` / copy this folder into `apps/`, then `bench --site <site> install-app nova`.
+1. `bench get-app` / copy this folder into `apps/`, then `bench --site <site> install-app chat_assistant`.
 2. Open **AI Settings**: pick the provider (Anthropic, or any OpenAI compatible API such as Gemini), the API base, key and model (a comma list tries the next model when one is busy).
 3. Optional: **Hide On Pages** lists desk routes (one per line) where the chat button stays hidden.
 4. Optional: **AI Questions Per User Per Day** caps how many questions each user sends to the AI a day (0 = no limit). Quick answers that need no AI still work after the cap.
@@ -165,40 +165,40 @@ An alert stays until the thing is gone (it then clears itself), the person dismi
 Apps add their own checks, ready-made watches and record hints through `hooks.py`:
 
 ```python
-nova_detectors = {"rentals_due": "my_app.alerts.rentals_due"}  # fn(watch, user) -> [{"doctype", "name", "title", "detail", "ask"}]
-nova_watch_presets = ["my_app.alerts.presets"]                  # fn() -> [{"key", "label", "about", "values": {AI Watch fields}}]
-nova_record_hints = ["my_app.alerts.hints"]                     # fn(doc, user) -> [{"text", "level": "Info|Warning|Urgent", "ask"}]
+chat_assistant_detectors = {"rentals_due": "my_app.alerts.rentals_due"}  # fn(watch, user) -> [{"doctype", "name", "title", "detail", "ask"}]
+chat_assistant_watch_presets = ["my_app.alerts.presets"]                  # fn() -> [{"key", "label", "about", "values": {AI Watch fields}}]
+chat_assistant_record_hints = ["my_app.alerts.hints"]                     # fn(doc, user) -> [{"text", "level": "Info|Warning|Urgent", "ask"}]
 ```
 
 A detector runs as the person it is for; return only what they may see.
 
 ## Answer tests
 
-`bench --site <site> execute chat_assistant.assistant.evals.run` asks real questions through the AI and compares the figures with the database. It uses AI credits. Apps can add questions through a `nova_evals` hook returning `[{"question": ..., "expect": [numbers]}]` or `"words": [regex]`.
+`bench --site <site> execute chat_assistant.assistant.evals.run` asks real questions through the AI and compares the figures with the database. It uses AI credits. Apps can add questions through a `chat_assistant_evals` hook returning `[{"question": ..., "expect": [numbers]}]` or `"words": [regex]`.
 
 Long questions run as a background job when a worker is free, otherwise inside the request with a 55 second limit. Anything the agent reads and every question goes to the AI provider set in AI Settings.
 
 ## Using it on another project
 
-Needs Frappe 15 or 16 on MariaDB, with the AI API key in AI Settings and `bench worker` running. ERPNext is optional. It reads each site's own doctypes, fields, reports and permissions, so nothing has to be set per project. `bench migrate` creates the doctypes and `bench build --app nova` builds the dock.
+Needs Frappe 15 or 16 on MariaDB, with the AI API key in AI Settings and `bench worker` running. ERPNext is optional. It reads each site's own doctypes, fields, reports and permissions, so nothing has to be set per project. `bench migrate` creates the doctypes and `bench build --app assistant` builds the dock.
 
-Add `nova_notes` and `nova_examples` when a project's doctype names do not explain what they hold, and add the project's SOPs as AI Document records.
+Add `chat_assistant_notes` and `chat_assistant_examples` when a project's doctype names do not explain what they hold, and add the project's SOPs as AI Document records.
 
 ## Teaching the assistant about your app
 
 Any app on the bench can add knowledge through its own `hooks.py`:
 
 ```python
-nova_notes = ["A booking is a `Site Survey`; its surveyors are rows of `Site Survey Assignee`."]
-nova_examples = ["my_app.nova.examples"]
-nova_rules = ["my_app.nova.quick_answer"]
-nova_table_filters = {"Project": ["my_app.nova.project_filters"]}
+chat_assistant_notes = ["A booking is a `Site Survey`; its surveyors are rows of `Site Survey Assignee`."]
+chat_assistant_examples = ["my_app.chat_assistant.examples"]
+chat_assistant_rules = ["my_app.chat_assistant.quick_answer"]
+chat_assistant_table_filters = {"Project": ["my_app.chat_assistant.project_filters"]}
 ```
 
-- `nova_notes`: plain sentences, or a dotted path to a function returning text, added to the query rules.
-- `nova_examples`: functions returning `[(question, sql), ...]` used as worked examples.
-- `nova_rules`: functions `(text, me) -> str | None`, answered before the AI is asked.
-- `nova_table_filters`: per doctype, functions `(user) -> [filters]` that narrow what that user can see on top of normal permissions, in every tool except `run_report`, which follows the report's own rules.
+- `chat_assistant_notes`: plain sentences, or a dotted path to a function returning text, added to the query rules.
+- `chat_assistant_examples`: functions returning `[(question, sql), ...]` used as worked examples.
+- `chat_assistant_rules`: functions `(text, me) -> str | None`, answered before the AI is asked.
+- `chat_assistant_table_filters`: per doctype, functions `(user) -> [filters]` that narrow what that user can see on top of normal permissions, in every tool except `run_report`, which follows the report's own rules.
 
 ## Checks
 

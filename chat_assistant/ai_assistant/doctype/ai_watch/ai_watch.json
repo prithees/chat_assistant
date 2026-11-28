@@ -1,0 +1,285 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "hash",
+ "creation": "2026-11-25 18:00:00.000000",
+ "description": "Looks through the site's records on a schedule and tells the right people what needs attention, in the assistant's dock.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "what_section",
+  "detector",
+  "reference_doctype",
+  "filters",
+  "date_field",
+  "days",
+  "duplicate_fields",
+  "percent",
+  "query",
+  "ai_tool",
+  "app_detector",
+  "column_break_what",
+  "frequency",
+  "at_time",
+  "severity",
+  "message",
+  "action",
+  "who_section",
+  "users",
+  "roles",
+  "column_break_who",
+  "notify_owner",
+  "notify_assigned",
+  "log_section",
+  "last_run",
+  "next_run",
+  "column_break_log",
+  "last_found",
+  "last_error"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "What this watch looks out for, for example: Sales invoices more than 7 days past due."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "what_section",
+   "fieldtype": "Section Break",
+   "label": "What to look for"
+  },
+  {
+   "fieldname": "detector",
+   "fieldtype": "Select",
+   "label": "Look For",
+   "options": "Records\nUnusual Daily Count\nNew Duplicates\nMy Overdue Tasks\nWaiting For My Approval\nQuery\nAI Tool\nApp Detector",
+   "default": "Records",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Records: records matching the filters, optionally with a date passed. Unusual Daily Count: yesterday's count far from the usual for that weekday. New Duplicates: records added in the last day that repeat a value. My Overdue Tasks and Waiting For My Approval: each person's own. Query, AI Tool and App Detector: your own check."
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "depends_on": "eval:['Records','Unusual Daily Count','New Duplicates','Query','AI Tool'].includes(doc.detector)",
+   "mandatory_depends_on": "eval:['Records','Unusual Daily Count','New Duplicates'].includes(doc.detector)"
+  },
+  {
+   "fieldname": "filters",
+   "fieldtype": "Code",
+   "label": "Filters",
+   "options": "JSON",
+   "depends_on": "eval:['Records','Unusual Daily Count','New Duplicates'].includes(doc.detector)",
+   "description": "Optional. A list of filters, for example: [[\"docstatus\", \"=\", 1], [\"outstanding_amount\", \">\", 0]]"
+  },
+  {
+   "fieldname": "date_field",
+   "fieldtype": "Data",
+   "label": "Date Field",
+   "depends_on": "eval:['Records','Unusual Daily Count'].includes(doc.detector)",
+   "description": "Records: alert only when this date is more than Days in the past (due_date, delivery_date, modified for 'not updated'). Unusual Daily Count: the date counted, creation when empty."
+  },
+  {
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "label": "Days",
+   "default": "0",
+   "depends_on": "eval:['Records','My Overdue Tasks','Waiting For My Approval'].includes(doc.detector)",
+   "description": "How many days past the date (or waiting) before it alerts."
+  },
+  {
+   "fieldname": "duplicate_fields",
+   "fieldtype": "Data",
+   "label": "Fields That Must Not Repeat",
+   "depends_on": "eval:doc.detector=='New Duplicates'",
+   "description": "Comma separated, for example: mobile_no, email_id"
+  },
+  {
+   "fieldname": "percent",
+   "fieldtype": "Int",
+   "label": "Alert When Off By (%)",
+   "default": "40",
+   "depends_on": "eval:doc.detector=='Unusual Daily Count'"
+  },
+  {
+   "fieldname": "query",
+   "fieldtype": "Code",
+   "label": "Query",
+   "options": "SQL",
+   "depends_on": "eval:doc.detector=='Query'",
+   "description": "One SELECT in the assistant's form (plain table names in backticks). It runs as each person, so they only see their own records. Select `name` (the record id of Document Type) and any columns the message uses. {user} is the person's user id."
+  },
+  {
+   "fieldname": "ai_tool",
+   "fieldtype": "Link",
+   "label": "AI Tool",
+   "options": "AI Tool",
+   "depends_on": "eval:doc.detector=='AI Tool'",
+   "description": "A Query, Report or Server Script tool with no required parameters; each row is one alert."
+  },
+  {
+   "fieldname": "app_detector",
+   "fieldtype": "Data",
+   "label": "App Detector",
+   "depends_on": "eval:doc.detector=='App Detector'",
+   "description": "The name a custom app registered in its chat_assistant_detectors hook."
+  },
+  {
+   "fieldname": "column_break_what",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "frequency",
+   "fieldtype": "Select",
+   "label": "Check Every",
+   "options": "15 Minutes\nHour\nDay",
+   "default": "Hour",
+   "reqd": 1
+  },
+  {
+   "fieldname": "at_time",
+   "fieldtype": "Time",
+   "label": "At",
+   "default": "08:00:00",
+   "depends_on": "eval:doc.frequency=='Day'"
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Select",
+   "label": "Importance",
+   "options": "Info\nWarning\nUrgent",
+   "default": "Warning"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Message",
+   "description": "Optional. Shown on each alert; {field} puts in the record's value, {days_late} the days past the date. Empty gives a plain sentence."
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Suggested Action",
+   "options": "None\nAssign To Me\nFollow-up Task",
+   "default": "Assign To Me",
+   "description": "A button on each alert; it opens the usual confirm card, nothing is saved without it."
+  },
+  {
+   "fieldname": "who_section",
+   "fieldtype": "Section Break",
+   "label": "Who is told"
+  },
+  {
+   "fieldname": "users",
+   "fieldtype": "Table MultiSelect",
+   "label": "Users",
+   "options": "AI Trigger User"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles",
+   "options": "AI Tool Role",
+   "description": "Everyone enabled with one of these roles."
+  },
+  {
+   "fieldname": "column_break_who",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "notify_owner",
+   "fieldtype": "Check",
+   "label": "Record Owner",
+   "default": "0",
+   "depends_on": "eval:['Records','New Duplicates'].includes(doc.detector)",
+   "description": "Also tell whoever made each record."
+  },
+  {
+   "fieldname": "notify_assigned",
+   "fieldtype": "Check",
+   "label": "Assigned Users",
+   "default": "0",
+   "depends_on": "eval:['Records','New Duplicates'].includes(doc.detector)",
+   "description": "Also tell whoever each record is assigned to."
+  },
+  {
+   "fieldname": "log_section",
+   "fieldtype": "Section Break",
+   "label": "Runs",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "last_run",
+   "fieldtype": "Datetime",
+   "label": "Last Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_run",
+   "fieldtype": "Datetime",
+   "label": "Next Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_log",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_found",
+   "fieldtype": "Int",
+   "label": "Found Last Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Problem",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-25 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Assistant",
+ "name": "AI Watch",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}
